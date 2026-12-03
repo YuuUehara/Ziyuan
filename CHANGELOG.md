@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.49.1 — 2026-12-04
+
+- **Windows 原生号舍 AppContainer 配置与临时目录清理瞬态共享冲突退避重试（零新增事件与玉玺代码）**：
+  - **修复 `DeleteAppContainerProfile` 进程终止后瞬态 `HRESULT 0x80070020`（`ERROR_SHARING_VIOLATION`）竞态**：[windows.rs](crates/ziyuan-sandbox-windows/src/windows.rs) 在 `Profile::cleanup` 中新增 `cleanup_profile_with_retries`，仅对 Windows 瞬态清理错误（`0x80070020` 共享冲突、`0x80070005` 拒绝访问、`0x80070021` 锁冲突、`0x80070091` 目录非空）及删除后目录异步延迟消失执行有界退避重试（`20–250ms`，最多 8 次、总上限约 1.2s；正常首次成功零额外开销，非瞬态错误或首次 `0x80070002` 立即失败），并在显式清理耗尽重试后避免 `Drop` 重复阻塞重试。
+  - **号舍临时目录清理同步重试与单元测试**：为 `temp_dir` / `home_dir` / `appdata_dir` 的 `fs::remove_dir_all` 新增 `remove_dir_all_with_retry`（同样仅针对瞬态共享／目录非空错误有界退避），并在 `ziyuan-sandbox-windows` 补充 3 条单元测试覆盖瞬态恢复、部分删除后的 `NOT_FOUND` 判定与非瞬态快速失败。
+- 登记修订版本 `1.49.1`（序号 88，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.49.1 验收记录](docs/acceptance/1.49.1.md)。
+
 ## 1.49.0 — 2026-12-03
 
 - **工部编程 Agent 下一档升级、TUI「紫禁城」三端对齐与前后端剩余超大文件模块化拆分（零新增事件与玉玺代码）**：
