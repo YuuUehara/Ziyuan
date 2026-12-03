@@ -1536,6 +1536,73 @@ fn book_overview_b_includes_deterministic_qa_summary() {
     assert!(overview.contains("雨夜录"), "{overview}");
     assert!(overview.contains("发现 1 处问题"), "{overview}");
     assert!(overview.contains("源语残留 1"), "{overview}");
+    press(&mut app, "⎋");
+
+    // 记入一条 QA 忽略与一条初译用量后，B 键概览同步展示忽略计数与四阶段度支小计。
+    ziyuan_app::translation::Translations::new(&root)
+        .add_qa_ignore(
+            &meta.id,
+            &b1.block_id,
+            &b1.paragraphs[0].id,
+            "source_script_leak",
+            "保留原作拟声",
+        )
+        .unwrap();
+    let edict = app
+        .session
+        .issue_translation(&root, &meta.id, &b1.block_id)
+        .unwrap();
+    let worker = app.court().route(&edict).unwrap().worker;
+    EventLog::new(&root)
+        .append(
+            app.session.event_count(),
+            &[
+                CourtEvent::TaskAssigned {
+                    task: edict.id,
+                    worker,
+                    model: Some("demo-model".into()),
+                },
+                CourtEvent::ModelUsage {
+                    task: edict.id,
+                    usage: TokenUsage {
+                        input: 420,
+                        output: 180,
+                        cache_read: 0,
+                        cache_write: 0,
+                    },
+                    trace: None,
+                },
+            ],
+        )
+        .unwrap();
+    app.reload();
+
+    press(&mut app, "B");
+    let overview2 = screen_at(&app, 120, 30);
+    assert!(overview2.contains("已忽略 1 处"), "{overview2}");
+    assert!(overview2.contains("1 件关联诏令"), "{overview2}");
+    assert!(overview2.contains("输入 420 / 输出 180"), "{overview2}");
+    assert!(overview2.contains("初译 1件"), "{overview2}");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn doctor_modal_m_opens_refreshes_and_closes_cleanly() {
+    let (mut app, _rx, root) = temp_app("doctor_modal_tui");
+    press(&mut app, "M");
+    assert!(matches!(app.modal, Some(Modal::Doctor(_))));
+    let scr = screen_at(&app, 120, 36);
+    assert!(scr.contains("脉案自检"), "{scr}");
+    assert!(scr.contains("严格只读"), "{scr}");
+
+    press(&mut app, "r");
+    assert!(matches!(app.modal, Some(Modal::Doctor(_))));
+    let refreshed = screen_at(&app, 120, 36);
+    assert!(refreshed.contains("脉案自检已刷新"), "{refreshed}");
+
+    press(&mut app, "⎋");
+    assert!(app.modal.is_none());
 
     let _ = std::fs::remove_dir_all(root);
 }

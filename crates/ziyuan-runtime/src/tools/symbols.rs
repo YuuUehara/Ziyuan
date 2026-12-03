@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+mod jvm_config;
 mod other_langs;
 mod rust_jsts;
 #[cfg(test)]
@@ -57,6 +58,9 @@ pub(super) enum Language {
     Python,
     Go,
     CCpp,
+    Java,
+    CSharp,
+    Toml,
     Markdown,
 }
 
@@ -69,6 +73,9 @@ impl Language {
             "py" | "pyi" => Some(Self::Python),
             "go" => Some(Self::Go),
             "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some(Self::CCpp),
+            "java" => Some(Self::Java),
+            "cs" => Some(Self::CSharp),
+            "toml" => Some(Self::Toml),
             "md" | "markdown" => Some(Self::Markdown),
             _ => None,
         }
@@ -81,6 +88,9 @@ impl Language {
             Self::Python => "Python",
             Self::Go => "Go",
             Self::CCpp => "C/C++",
+            Self::Java => "Java",
+            Self::CSharp => "C#",
+            Self::Toml => "TOML",
             Self::Markdown => "Markdown",
         }
     }
@@ -129,6 +139,9 @@ pub(super) fn extract(lang: Language, text: &str) -> Vec<Symbol> {
         Language::Python => other_langs::extract_python(text),
         Language::Go => other_langs::extract_go(text),
         Language::CCpp => other_langs::extract_ccpp(text),
+        Language::Java => jvm_config::extract_java(text),
+        Language::CSharp => jvm_config::extract_csharp(text),
+        Language::Toml => jvm_config::extract_toml(text),
         Language::Markdown => other_langs::extract_markdown(text),
     }
 }
@@ -187,13 +200,13 @@ pub(super) fn strip_code_lines(path: &Path, text: &str) -> Vec<String> {
                 .map(|line| lex.strip_line_with_pad(line, false, true, true))
                 .collect()
         }
-        Some(Language::CCpp) => {
+        Some(Language::CCpp | Language::Java | Language::CSharp) => {
             let mut lex = BraceLexState::default();
             text.lines()
                 .map(|line| lex.strip_line_with_pad(line, false, false, true))
                 .collect()
         }
-        Some(Language::Python) => {
+        Some(Language::Python | Language::Toml) => {
             let mut triple = None;
             text.lines()
                 .map(|line| other_langs::strip_python_line_with_pad(line, &mut triple, true))

@@ -614,9 +614,13 @@ pub(crate) fn summarize_tool_args(tool: &str, args_json: &str) -> String {
                 _ => path.to_owned(),
             }
         }
-    } else if tool == "staged_diff"
-        || (tool == "revert_staged" && map.get("all") == Some(&Value::Bool(true)))
-    {
+    } else if tool == "staged_diff" {
+        if map.get("stat_only") == Some(&Value::Bool(true)) {
+            "全部暂存（仅统计）".to_owned()
+        } else {
+            "全部暂存".to_owned()
+        }
+    } else if tool == "revert_staged" && map.get("all") == Some(&Value::Bool(true)) {
         "全部暂存".to_owned()
     } else if let Some(preset) = get_str("preset") {
         preset.to_owned()

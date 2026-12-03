@@ -70,7 +70,7 @@ impl Tool for FileOutline {
         ToolSpec {
             name: "file_outline".into(),
             description: format!(
-                "列出授权范围（{}）内单个代码或 Markdown 文件的符号大纲（函数、结构体、枚举、trait、impl、类、接口、常量、标题及起止行号，如 `42-98`）。支持 Rust、JS/TS、Python、Go、C/C++、Markdown；暂存改动优先于磁盘。可用 kind 按类别过滤，offset 与 limit 翻页（默认 {DEFAULT_OUTLINE_SYMBOLS} 条，最多 {MAX_OUTLINE_SYMBOLS} 条）。",
+                "列出授权范围（{}）内单个代码、TOML 或 Markdown 文件的符号大纲（函数、结构体、枚举、trait、impl、类、接口、命名空间、常量、配置节／标题及起止行号，如 `42-98`）。支持 Rust、JS/TS、Python、Go、C/C++、Java、C#、TOML、Markdown；暂存改动优先于磁盘。可用 kind 按类别过滤，offset 与 limit 翻页（默认 {DEFAULT_OUTLINE_SYMBOLS} 条，最多 {MAX_OUTLINE_SYMBOLS} 条）。",
                 self.0.scope_label()
             ),
             input_schema_json: format!(
@@ -100,7 +100,7 @@ impl Tool for FileOutline {
                 let (_, key) = self.0.resolve_write(&relative)?;
                 let Some((lang, all)) = symbols::extract_for_path(Path::new(&key), &staged) else {
                     return Ok(format!(
-                        "{key}：暂不支持该文件类型的符号大纲（支持 Rust、JS/TS、Python、Go、C/C++、Markdown），可用 read_file 查看"
+                        "{key}：暂不支持该文件类型的符号大纲（支持 Rust、JS/TS、Python、Go、C/C++、Java、C#、TOML、Markdown），可用 read_file 查看"
                     ));
                 };
                 (key, lang, all)
@@ -143,7 +143,7 @@ impl Tool for FileOutline {
                     let _ = String::from_utf8(bytes)
                         .map_err(|_| "不是 UTF-8 文本文件，无法提取符号大纲")?;
                     return Ok(format!(
-                        "{display_path}：暂不支持该文件类型的符号大纲（支持 Rust、JS/TS、Python、Go、C/C++、Markdown），可用 read_file 查看"
+                        "{display_path}：暂不支持该文件类型的符号大纲（支持 Rust、JS/TS、Python、Go、C/C++、Java、C#、TOML、Markdown），可用 read_file 查看"
                     ));
                 }
             }

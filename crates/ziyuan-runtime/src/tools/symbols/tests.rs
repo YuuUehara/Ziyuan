@@ -291,3 +291,109 @@ body 2
         ]
     );
 }
+
+#[test]
+fn java_csharp_and_toml_extract_symbols_and_spans() {
+    let java = r#"
+// class Commented {}
+public interface Greeter {
+    String hello(String name);
+}
+@SuppressWarnings("all")
+public final class CourtService implements Greeter {
+    private final String prefix = "class Fake {}";
+    @Override
+    public String hello(String name) throws Exception {
+        if (name == null) {
+            return "";
+        }
+        return prefix + name;
+    }
+    public record Entry(int id, String title) {}
+}
+"#;
+    let java_syms = extract(Language::Java, java);
+    let java_summary: Vec<_> = java_syms
+        .iter()
+        .map(|s| (s.kind, s.qualified_name(), s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        java_summary,
+        vec![
+            ("interface", "Greeter".into(), 3, 5),
+            ("fn", "interface Greeter > hello".into(), 4, 4),
+            ("class", "CourtService".into(), 7, 17),
+            ("fn", "class CourtService > hello".into(), 10, 15),
+            ("struct", "class CourtService > Entry".into(), 16, 16),
+        ]
+    );
+
+    let csharp = r#"
+namespace Ziyuan.Runtime {
+    public interface IRunner {
+        Task RunAsync();
+    }
+    public sealed class Worker : IRunner {
+        [Obsolete]
+        public async Task RunAsync() {
+            foreach (var item in items) {
+                Process(item);
+            }
+        }
+    }
+    public record struct Snapshot(int Count);
+}
+"#;
+    let cs_syms = extract(Language::CSharp, csharp);
+    let cs_summary: Vec<_> = cs_syms
+        .iter()
+        .map(|s| (s.kind, s.qualified_name()))
+        .collect();
+    assert_eq!(
+        cs_summary,
+        vec![
+            ("namespace", "Ziyuan.Runtime".into()),
+            ("interface", "namespace Ziyuan.Runtime > IRunner".into()),
+            ("fn", "interface IRunner > RunAsync".into()),
+            ("class", "namespace Ziyuan.Runtime > Worker".into()),
+            ("fn", "class Worker > RunAsync".into()),
+            ("struct", "namespace Ziyuan.Runtime > Snapshot".into()),
+        ]
+    );
+
+    let toml = "\
+# [commented.section]
+[package]
+name = \"ziyuan\"
+version = \"1.49.0\"
+
+[dependencies]
+serde = \"1\"
+
+[dependencies.tokio]
+version = \"1\"
+
+[[bin]]
+name = \"ziyuan\"
+path = \"src/main.rs\"
+";
+    let toml_syms = extract(Language::Toml, toml);
+    let toml_spans: Vec<_> = toml_syms
+        .iter()
+        .map(|s| (s.kind, s.qualified_name(), s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        toml_spans,
+        vec![
+            ("heading", "package".into(), 2, 4),
+            ("heading", "dependencies".into(), 6, 10),
+            (
+                "heading",
+                "[dependencies] > dependencies.tokio".into(),
+                9,
+                10
+            ),
+            ("heading", "bin".into(), 12, 14),
+        ]
+    );
+}

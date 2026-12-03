@@ -2053,3 +2053,82 @@ fn replace_text_handles_crlf_files_without_mixed_line_endings_and_read_file_numb
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn staged_diff_stat_only_and_search_code_exclude_glob() {
+    let dir = workspace("stat-and-exclude");
+    let root = dir.join("project");
+    fs::write(root.join("src/keep.rs"), "fn alpha_token() {}\n").unwrap();
+    fs::write(root.join("src/skip_test.rs"), "fn alpha_token() {}\n").unwrap();
+    fs::write(root.join("docs/guide.md"), "alpha_token in docs\n").unwrap();
+
+    let sealed = sealed_tools(
+        &root,
+        &seal(
+            &[
+                Capability::ReadFile,
+                Capability::SearchCode,
+                Capability::WriteFile,
+            ],
+            &["."],
+        ),
+        None,
+    )
+    .unwrap();
+    let get = |name: &str| sealed.tools.iter().find(|t| t.spec().name == name).unwrap();
+
+    // search_code 传 exclude_glob 排除测试与文档，省略时与旧行为一致。
+    let all_hits = get("search_code")
+        .execute(r#"{"query":"alpha_token"}"#)
+        .unwrap();
+    assert!(all_hits.contains("src/keep.rs:1:"), "{all_hits}");
+    assert!(all_hits.contains("src/skip_test.rs:1:"), "{all_hits}");
+    assert!(all_hits.contains("docs/guide.md:1:"), "{all_hits}");
+
+    let filtered = get("search_code")
+        .execute(r#"{"query":"alpha_token","exclude_glob":"**/*_test.rs"}"#)
+        .unwrap();
+    assert!(filtered.contains("src/keep.rs:1:"), "{filtered}");
+    assert!(!filtered.contains("src/skip_test.rs"), "{filtered}");
+    assert!(filtered.contains("docs/guide.md:1:"), "{filtered}");
+
+    let only_rs = get("search_code")
+        .execute(r#"{"query":"alpha_token","glob":"*.rs","exclude_glob":"*_test.rs"}"#)
+        .unwrap();
+    assert!(only_rs.contains("src/keep.rs:1:"), "{only_rs}");
+    assert!(!only_rs.contains("src/skip_test.rs"), "{only_rs}");
+    assert!(!only_rs.contains("docs/guide.md"), "{only_rs}");
+
+    assert!(
+        get("search_code")
+            .execute(r#"{"query":"alpha_token","exclude_glob":"  "}"#)
+            .is_err()
+    );
+
+    // staged_diff stat_only=true 输出紧凑各文件统计，不含逐行 diff；默认仍输出完整 diff。
+    get("write_file")
+        .execute(r#"{"path":"src/keep.rs","content":"fn alpha_token() {}\nfn beta() {}\n"}"#)
+        .unwrap();
+    get("write_file")
+        .execute(r#"{"path":"src/brand_new.rs","content":"pub const X: i32 = 1;\n"}"#)
+        .unwrap();
+    get("delete_file")
+        .execute(r#"{"path":"src/skip_test.rs"}"#)
+        .unwrap();
+
+    let stat = get("staged_diff").execute(r#"{"stat_only":true}"#).unwrap();
+    assert!(stat.starts_with("〔暂存奏本统计：共 3 个文件"), "{stat}");
+    assert!(stat.contains("- src/brand_new.rs（新建"), "{stat}");
+    assert!(stat.contains("- src/keep.rs（改写"), "{stat}");
+    assert!(stat.contains("- src/skip_test.rs（删除"), "{stat}");
+    assert!(
+        !stat.contains("@@ "),
+        "stat_only 不应展开 diff 正文：{stat}"
+    );
+
+    let full = get("staged_diff").execute(r#"{}"#).unwrap();
+    assert!(full.contains("〔暂存奏本预览：共 3 个文件"), "{full}");
+    assert!(full.contains("@@ "), "{full}");
+
+    fs::remove_dir_all(dir).unwrap();
+}

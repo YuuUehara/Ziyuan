@@ -138,6 +138,7 @@ async fn asset(axum::extract::Path(name): axum::extract::Path<String>) -> axum::
         "subscriptions-panel.mjs" => include_str!("subscriptions-panel.mjs"),
         "notes-panel.mjs" => include_str!("notes-panel.mjs"),
         "text-import-export.mjs" => include_str!("text-import-export.mjs"),
+        "court-edicts.mjs" => include_str!("court-edicts.mjs"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (

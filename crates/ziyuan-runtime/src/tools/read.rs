@@ -218,11 +218,11 @@ impl Tool for SearchCode {
         ToolSpec {
             name: Capability::SearchCode.code().into(),
             description: format!(
-                "在授权范围（{}）内的文本文件中搜索（含暂存新建／改动，跳过暂存删除），返回 `路径:行号: 内容`。默认区分大小写按字面量查，一页最多 {MAX_MATCHES} 条。可用 path 限定目录或文件、glob 过滤路径（如 `*.rs`、`crates/**/*.rs`）、regex 启用正则搜索、ignore_case 忽略大小写、context_lines（0–{MAX_CONTEXT_LINES}）附带上下邻行、offset 与 limit 翻页。先按授权范围和禁区过滤，不查 .git、.jj、.ziyuan、.env*、target、node_modules 与 Python 缓存。",
+                "在授权范围（{}）内的文本文件中搜索（含暂存新建／改动，跳过暂存删除），返回 `路径:行号: 内容`。默认区分大小写按字面量查，一页最多 {MAX_MATCHES} 条。可用 path 限定目录或文件、glob 过滤路径（如 `*.rs`、`crates/**/*.rs`）、exclude_glob 排除路径（如 `**/tests/**`、`*.md`）、regex 启用正则搜索、ignore_case 忽略大小写、context_lines（0–{MAX_CONTEXT_LINES}）附带上下邻行、offset 与 limit 翻页。先按授权范围和禁区过滤，不查 .git、.jj、.ziyuan、.env*、target、node_modules 与 Python 缓存。",
                 self.0.scope_label()
             ),
             input_schema_json: format!(
-                r#"{{"type":"object","properties":{{"query":{{"type":"string","description":"要查找的字面量文本，或 regex=true 时的正则表达式"}},"path":{{"type":"string","description":"只查这个相对目录或文件；省略则查整个授权范围"}},"glob":{{"type":"string","description":"可选：路径通配过滤，如 *.rs、crates/**/*.rs、*.{{rs,toml}}"}},"regex":{{"type":"boolean","description":"为 true 时按 Rust 正则表达式匹配"}},"ignore_case":{{"type":"boolean","description":"为 true 时忽略大小写"}},"context_lines":{{"type":"integer","description":"可选：每条匹配前后附带的上下文行数，0 到 {MAX_CONTEXT_LINES}"}},"offset":{{"type":"integer","description":"跳过前若干条匹配，从 0 起"}},"limit":{{"type":"integer","description":"本页条数，1 到 {MAX_MATCHES}"}}}},"required":["query"],"additionalProperties":false}}"#
+                r#"{{"type":"object","properties":{{"query":{{"type":"string","description":"要查找的字面量文本，或 regex=true 时的正则表达式"}},"path":{{"type":"string","description":"只查这个相对目录或文件；省略则查整个授权范围"}},"glob":{{"type":"string","description":"可选：路径通配过滤，如 *.rs、crates/**/*.rs、*.{{rs,toml}}"}},"exclude_glob":{{"type":"string","description":"可选：排除匹配该通配符的相对路径，如 **/tests/**、*.md、*.test.mjs"}},"regex":{{"type":"boolean","description":"为 true 时按 Rust 正则表达式匹配"}},"ignore_case":{{"type":"boolean","description":"为 true 时忽略大小写"}},"context_lines":{{"type":"integer","description":"可选：每条匹配前后附带的上下文行数，0 到 {MAX_CONTEXT_LINES}"}},"offset":{{"type":"integer","description":"跳过前若干条匹配，从 0 起"}},"limit":{{"type":"integer","description":"本页条数，1 到 {MAX_MATCHES}"}}}},"required":["query"],"additionalProperties":false}}"#
             ),
         }
     }
@@ -234,6 +234,7 @@ impl Tool for SearchCode {
                 "query",
                 "path",
                 "glob",
+                "exclude_glob",
                 "regex",
                 "ignore_case",
                 "context_lines",
@@ -269,6 +270,11 @@ impl Tool for SearchCode {
             Some(_) => return Err("glob 不能为空".into()),
             None => None,
         };
+        let exclude_matcher = match optional_string(&args, "exclude_glob")? {
+            Some(pat) if !pat.trim().is_empty() => Some(glob::GlobMatcher::compile(&pat)?),
+            Some(_) => return Err("exclude_glob 不能为空".into()),
+            None => None,
+        };
         let matcher = if use_regex {
             let compiled = regex::RegexBuilder::new(&query)
                 .case_insensitive(ignore_case)
@@ -288,6 +294,7 @@ impl Tool for SearchCode {
         };
         let enhanced = path.is_some()
             || glob_matcher.is_some()
+            || exclude_matcher.is_some()
             || use_regex
             || ignore_case
             || context_lines > 0
@@ -309,6 +316,11 @@ impl Tool for SearchCode {
         'outer: for (relative, disk_path) in files {
             if let Some(g) = &glob_matcher
                 && !g.is_match(&relative)
+            {
+                continue;
+            }
+            if let Some(ex) = &exclude_matcher
+                && ex.is_match(&relative)
             {
                 continue;
             }

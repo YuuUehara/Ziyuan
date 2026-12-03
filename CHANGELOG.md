@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 1.49.0 — 2026-12-03
+
+- **工部编程 Agent 下一档升级、TUI「紫禁城」三端对齐与前后端剩余超大文件模块化拆分（零新增事件与玉玺代码）**：
+  - **`staged_diff` 统计模式与 `search_code` 排除通配符**：[staged.rs](crates/ziyuan-runtime/src/tools/staged.rs) 为只读工具 `staged_diff` 新增可选布尔参数 `stat_only`（为 `true` 时输出紧凑的各文件改写类型、段数与 `+新增 -删除` 行数汇总，省略或 `false` 时与既有统一 diff 输出逐字节一致，[agent_loop.rs](crates/ziyuan-runtime/src/agent_loop.rs) 同步在实时轨迹中注明 `（仅统计）`）；[read.rs](crates/ziyuan-runtime/src/tools/read.rs) 为 `search_code` 新增可选参数 `exclude_glob`（可排除测试目录、文档或生成物路径，省略时行为与输出不变）。
+  - **Java / C# / TOML 轻量符号提取与 `cargo nextest` / `biome` / `golangci-lint` 诊断摘录**：新增 [symbols/jvm_config.rs](crates/ziyuan-runtime/src/tools/symbols/jvm_config.rs)，将 `file_outline` / `find_symbols` / `find_references` / `symbol_impact` 的无外部依赖词法符号大纲扩展至 Java（`.java`）、C#（`.cs`）与 TOML（`.toml` 配置节），并保持 `.ziyuan/index/symbols-v1.json` 缓存结构完全兼容；将 `tools/failures.rs` 拆分为 [failures.rs](crates/ziyuan-runtime/src/tools/failures.rs) 与 [failures/diagnostics.rs](crates/ziyuan-runtime/src/tools/failures/diagnostics.rs)、[failures/tests.rs](crates/ziyuan-runtime/src/tools/failures/tests.rs)，新增 `cargo nextest` 失败名单与 STDERR 摘录及 `biome`、`golangci-lint` 结构化诊断解析（测试成败仍只看退出码）。
+  - **打回修订／中断续办自动附带前次失败测试提醒**：[revise.rs](crates/ziyuan-app/src/revise.rs) 与 [resume_failed.rs](crates/ziyuan-app/src/resume_failed.rs) 在前次工部或中断诏令最近一次 `run_tests` 未通过时，自动以隔离围栏附带验功失败提醒（仅据事件簿 `ToolInvoked` 成败状态，绝不回显原始命令参数或密文）。
+  - **TUI「紫禁城」三端对齐（`M` 脉案自检与 `B` 译书四阶段度支／QA 忽略汇总）**：[ziyuan-tui](crates/ziyuan-tui/src/lib.rs) 新增全局 `M` 键打开严格只读的「脉案自检」弹窗（复用 `ziyuan_app::diagnose_workspace`，按 `r` 刷新、其他键关闭，绝不创建 `.ziyuan/` 或回显密文）；`B` 键「翰林院译书概览」同步展示各项目的 QA 忽略计数与四阶段关联诏令／token 度支小计（复用 `Session::translation_usage`）。
+  - **前后端剩余超大单文件全面模块化拆分**：从 [index.html](crates/ziyuan-web/src/index.html) 抽离奉天殿诏令卡片、逐段 diff 审阅与御定排程模块 `/assets/court-edicts.mjs`（附 `court-edicts.test.mjs`，全仓前端单测增至 183 条）；将 `ziyuan-tui` 的 `input.rs` 与 `render.rs` 拆分为 `input.rs`＋`input/modals.rs` 及 `render.rs`＋`render/{tabs,modals}.rs`；将 `ziyuan-cli` 的 `args.rs` 与 `commands.rs` 拆分为 `args.rs`＋`args/{edict,scheduled_tests}.rs` 及 `commands.rs`＋`commands/execution.rs`；将 `ziyuan-app` 的 `translation/draft.rs` 与 `translation/verification.rs` 拆分为 `draft.rs`＋`draft/admission.rs` 及 `verification.rs`＋`verification/{qa,tests}.rs`（对外 CLI／Web／Rust 契约与事件簿格式零变动）。
+- 登记次版本 `1.49.0`（序号 87，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [README](README.md)、[使用指南](docs/guide.md)、[体系结构](docs/architecture.md)、[稳定性约定](docs/stability.md)、[路线图](docs/roadmap.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.49.0 验收记录](docs/acceptance/1.49.0.md)。
+
 ## 1.48.0 — 2026-12-03
 
 - **翰林院译书深耕（原文专名点标速查、跨卷结构化资料包、通读就地记待查）与 Web 前端第一波瘦身（零新增事件与玉玺代码）**：

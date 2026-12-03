@@ -21,15 +21,16 @@ impl Tool for StagedDiff {
         ToolSpec {
             name: "staged_diff".into(),
             description: format!(
-                "只读查看本次诏令在内存暂存区中尚未落盘的统一 diff（含新建、改写、删除与逐段段号 `[第 N 段]`，最多 {MAX_STAGED_DIFF_BYTES} 字节）。便于在调用 run_tests 或撰写回奏前自审暂存改动（vcs_diff 仅看磁盘版本库，不含内存暂存改动）。可选传入授权范围（{}）内的文件或子目录 path 过滤。",
+                "只读查看本次诏令在内存暂存区中尚未落盘的统一 diff（含新建、改写、删除与逐段段号 `[第 N 段]`，最多 {MAX_STAGED_DIFF_BYTES} 字节）。便于在调用 run_tests 或撰写回奏前自审暂存改动（vcs_diff 仅看磁盘版本库，不含内存暂存改动）。可选传入授权范围（{}）内的文件或子目录 path 过滤，或设 stat_only: true 仅看各文件增删段数与行数统计。",
                 self.0.scope_label()
             ),
-            input_schema_json: r#"{"type":"object","properties":{"path":{"type":"string","description":"可选：只查看该相对文件或子目录下的暂存改动；省略则汇总全部暂存改动"}},"additionalProperties":false}"#.into(),
+            input_schema_json: r#"{"type":"object","properties":{"path":{"type":"string","description":"可选：只查看该相对文件或子目录下的暂存改动；省略则汇总全部暂存改动"},"stat_only":{"type":"boolean","description":"可选：为 true 时仅输出各文件改写类型、段数与 +新增/-删除 行数统计，不展开逐行 diff"}},"additionalProperties":false}"#.into(),
         }
     }
 
     fn execute(&self, args_json: &str) -> Result<String, BoxError> {
-        let args = object_args(args_json, &["path"])?;
+        let args = object_args(args_json, &["path", "stat_only"])?;
+        let stat_only = optional_bool(&args, "stat_only")?.unwrap_or(false);
         let filter_key = match optional_string(&args, "path")? {
             Some(raw) if !raw.trim().is_empty() && raw.trim() != "." => {
                 let (_, key) = self.0.resolve_write(raw.trim())?;
@@ -55,7 +56,57 @@ impl Tool for StagedDiff {
                 None => "当前暂存区无未呈报改动".into(),
             });
         }
-        Ok(render_staged_unified_diff(&changes, MAX_STAGED_DIFF_BYTES))
+        if stat_only {
+            Ok(render_staged_stat(&changes, MAX_STAGED_DIFF_BYTES))
+        } else {
+            Ok(render_staged_unified_diff(&changes, MAX_STAGED_DIFF_BYTES))
+        }
+    }
+}
+
+fn render_staged_stat(changes: &[FileChange], max_bytes: usize) -> String {
+    let mut total_hunks = 0usize;
+    let mut total_add = 0usize;
+    let mut total_del = 0usize;
+    let mut rows: Vec<String> = Vec::with_capacity(changes.len());
+
+    for change in changes {
+        let kind = if change.deleted {
+            "删除"
+        } else if change.before.is_none() {
+            "新建"
+        } else {
+            "改写"
+        };
+        let hunks = change.hunks();
+        let adds: usize = hunks
+            .iter()
+            .map(|h| h.lines.iter().filter(|(m, _)| *m == '+').count())
+            .sum();
+        let dels: usize = hunks
+            .iter()
+            .map(|h| h.lines.iter().filter(|(m, _)| *m == '-').count())
+            .sum();
+        total_hunks += hunks.len();
+        total_add += adds;
+        total_del += dels;
+        rows.push(format!(
+            "- {}（{kind}，{} 段，+{adds} -{dels}）",
+            change.path,
+            hunks.len()
+        ));
+    }
+
+    let full = format!(
+        "〔暂存奏本统计：共 {} 个文件，{total_hunks} 段，+{total_add} -{total_del}〕\n{}",
+        changes.len(),
+        rows.join("\n")
+    );
+    if full.len() <= max_bytes {
+        full
+    } else {
+        let clipped = clip_str(&full, max_bytes);
+        format!("{clipped}\n[已按 {max_bytes} 字节截断]")
     }
 }
 

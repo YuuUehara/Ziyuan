@@ -133,6 +133,16 @@ pub fn resume_failed_edict_text(
             tool_footprint.len(),
             tool_footprint.join("\n- ")
         ));
+        let last_run_tests_failed = tool_footprint
+            .iter()
+            .rev()
+            .find(|item| item.starts_with("run_tests（"))
+            .is_some_and(|item| item == "run_tests（失败）");
+        if last_run_tests_failed {
+            prior.push_str(
+                "\n\n前次验功提醒：最近一次 run_tests 调用未通过，续办时请先定位失败测试原因再做改动。",
+            );
+        }
     }
 
     if let Some(changes) = &source.changes {
@@ -330,6 +340,13 @@ mod tests {
         );
         assert!(
             resumed.text.contains("run_tests（失败）"),
+            "{}",
+            resumed.text
+        );
+        assert!(
+            resumed
+                .text
+                .contains("前次验功提醒：最近一次 run_tests 调用未通过"),
             "{}",
             resumed.text
         );

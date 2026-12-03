@@ -375,11 +375,16 @@ impl App {
                 out.push_str(&format!(" · 失败/撤销 {other}"));
             }
             if let Ok(qa) = translations.project_qa_report(&project.id, statuses.as_deref()) {
+                let ignored_note = if qa.summary.ignored_issues > 0 {
+                    format!("，已忽略 {} 处", qa.summary.ignored_issues)
+                } else {
+                    String::new()
+                };
                 if qa.summary.translated_blocks == 0 {
                     out.push_str("\n  质检：尚无已译块");
                 } else if qa.summary.total_issues == 0 {
                     out.push_str(&format!(
-                        "\n  质检：已核对 {} 块，未发现确定性问题（不代表语义正确）",
+                        "\n  质检：已核对 {} 块，未发现确定性问题{ignored_note}（不代表语义正确）",
                         qa.summary.checked_blocks
                     ));
                 } else {
@@ -392,13 +397,45 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("、");
                     out.push_str(&format!(
-                        "\n  质检：已核对 {} 块，发现 {} 处问题（{} 块：{}）",
+                        "\n  质检：已核对 {} 块，发现 {} 处问题（{} 块：{}）{ignored_note}",
                         qa.summary.checked_blocks,
                         qa.summary.total_issues,
                         qa.summary.blocks_with_issues,
                         breakdown
                     ));
                 }
+            }
+            if let Ok(usage) = self.session.translation_usage(&project.id, |m| {
+                self.config.backend.price(m).map(|p| (p, "内置参考价"))
+            }) && usage.totals.tasks > 0
+            {
+                let recorded = match usage.totals.recorded_usage {
+                    Some(u) => format!("输入 {} / 输出 {}", u.input, u.output),
+                    None => "用量未知".to_owned(),
+                };
+                let unknown_note = if usage.totals.tasks_without_execution_usage > 0 {
+                    format!(
+                        "（{} 件未报用量）",
+                        usage.totals.tasks_without_execution_usage
+                    )
+                } else {
+                    String::new()
+                };
+                let stages: Vec<String> = usage
+                    .stages
+                    .iter()
+                    .filter(|s| s.totals.tasks > 0)
+                    .map(|s| format!("{} {}件", s.kind.label(), s.totals.tasks))
+                    .collect();
+                let stage_note = if stages.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", stages.join(" / "))
+                };
+                out.push_str(&format!(
+                    "\n  度支：{} 件关联诏令 · {recorded}{unknown_note}{stage_note}",
+                    usage.totals.tasks
+                ));
             }
             out.push('\n');
         }

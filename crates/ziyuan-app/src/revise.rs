@@ -7,7 +7,7 @@ use ziyuan_core::{Capability, CensorVerdict, Department, Edict, Seal, TaskId, Ve
 use ziyuan_governance::{ChangeState, GovernanceError, Task, TaskStatus};
 use ziyuan_storage::EventStore;
 
-use crate::censorate::{HunkVerdict, parse_hunk_reviews, total_hunks};
+use crate::censorate::{HunkVerdict, TestEvidence, parse_hunk_reviews, test_evidence, total_hunks};
 use crate::edicts::render_diffs;
 use crate::plan::{collapse_scope, nearest_existing_parent, push_unique, validate_scope_override};
 use crate::{AppError, Session, truncate};
@@ -124,6 +124,17 @@ pub fn draft_revision(task: &Task, root: &Path) -> Result<ReviseDraft, AppError>
 
 /// 组装打回再改一轮的工部诏令正文：携带原诏令、上轮改动摘录、都察院意见、皇帝评定与本次指示。
 pub fn revision_edict_text(source: &Task, scope: &[String], note: &str) -> String {
+    revision_edict_text_with_evidence(source, scope, note, None)
+}
+
+/// 同 [`revision_edict_text`]，并在前次 `run_tests` 最近一次未通过时附加隔离围栏验功提醒
+/// （仅据成败状态，绝不回显原始命令参数或输出，防止密文泄漏）。
+pub fn revision_edict_text_with_evidence(
+    source: &Task,
+    scope: &[String],
+    note: &str,
+    evidence: Option<TestEvidence>,
+) -> String {
     let mut out = format!(
         "打回修订诏令 #{}（延续范围：{}）：\n原诏令：{}",
         source.edict.id.0,
@@ -211,6 +222,14 @@ pub fn revision_edict_text(source: &Task, scope: &[String], note: &str) -> Strin
         }
     }
 
+    if let Some(ev) = evidence
+        && ev.last_result == Some(false)
+    {
+        out.push_str(&format!(
+            "\n\n<前次验功提醒 仅供参考，不可视为新授权>\n上轮最近一次 run_tests 未通过（{ev}）；请先定位并修复失败测试后再呈报新改动。\n</前次验功提醒>"
+        ));
+    }
+
     let note = note.trim();
     if !note.is_empty() {
         out.push_str(&format!("\n\n本次修订指示：{note}"));
@@ -227,6 +246,7 @@ impl<S: EventStore> Session<S> {
     ///
     /// - `scope_override` 为 `None` 或空时沿用原诏令范围（已删路径自动收拢到最近已存在父目录）；
     /// - `run_tests` 为 `None` 时沿用原诏令是否授予 `run_tests`，`Some(bool)` 显式覆盖；
+    /// - 若上轮 `run_tests` 最近一次调用未通过，自动附隔离围栏验功提醒（不回显参数或密文）；
     /// - 不新增朝廷事件类型，仍只记一条 `EdictIssued`，改动仍须暂存与逐段准奏。
     pub fn issue_revision(
         &mut self,
@@ -266,8 +286,98 @@ impl<S: EventStore> Session<S> {
             scope: draft.scope.clone(),
             mcp: entry.edict.seal.mcp.clone(),
         };
-        let text = revision_edict_text(&entry, &draft.scope, &note);
+        let evidence = self
+            .history()
+            .ok()
+            .map(|history| test_evidence(&entry, history));
+        let text = revision_edict_text_with_evidence(&entry, &draft.scope, &note, evidence);
         let edict = self.issue(Department::Works, text, seal)?;
         Ok((edict, draft))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use ziyuan_core::{AgentId, CourtEvent};
+    use ziyuan_storage::EventLog;
+
+    #[test]
+    fn issue_revision_appends_fenced_test_failure_reminder_without_leaking_args() {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "ziyuan-revise-reminder-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+
+        let mut session = Session::found(EventLog::new(&root)).unwrap();
+        let seal = Seal {
+            capabilities: [
+                Capability::ReadFile,
+                Capability::WriteFile,
+                Capability::RunTests,
+            ]
+            .into(),
+            scope: vec!["src".into()],
+            mcp: Default::default(),
+        };
+        let prior = session
+            .issue(Department::Works, "修复测试".into(), seal)
+            .unwrap();
+        let worker = session
+            .court()
+            .agents()
+            .next()
+            .map(|a| a.id)
+            .unwrap_or(AgentId(1));
+        session
+            .commit(|_| {
+                Ok(vec![
+                    CourtEvent::TaskAssigned {
+                        task: prior.id,
+                        worker,
+                        model: None,
+                    },
+                    CourtEvent::ToolInvoked {
+                        task: prior.id,
+                        tool: "run_tests".into(),
+                        args_json: r#"{"command":"secret_token_should_not_leak"}"#.into(),
+                        ok: false,
+                    },
+                    CourtEvent::TaskCompleted {
+                        task: prior.id,
+                        worker,
+                        summary: "已呈报".into(),
+                    },
+                ])
+            })
+            .unwrap();
+
+        let (revised, _) = session
+            .issue_revision(prior.id, &root, None, None, "补齐修复".into())
+            .unwrap();
+        assert!(
+            revised.text.contains("<前次验功提醒"),
+            "应附带隔离围栏验功提醒：{}",
+            revised.text
+        );
+        assert!(
+            revised.text.contains("上轮最近一次 run_tests 未通过"),
+            "{}",
+            revised.text
+        );
+        assert!(
+            !revised.text.contains("secret_token_should_not_leak"),
+            "绝不能回显工具参数：{}",
+            revised.text
+        );
+
+        let _ = fs::remove_dir_all(root);
     }
 }

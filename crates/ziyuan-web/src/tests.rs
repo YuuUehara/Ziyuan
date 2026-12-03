@@ -1641,9 +1641,13 @@ async fn censure_hunk_reviews_and_from_plan_endpoint_work_end_to_end() {
     );
 
     let html = include_str!("index.html");
-    assert!(html.contains("hunk-censure") && html.contains("data-uncheck-rejected"));
-    assert!(html.contains("data-from-plan") && html.contains("plan-exec"));
-    assert!(html.contains("data-revise") && html.contains("revise-exec-"));
+    let edicts_mod = include_str!("court-edicts.mjs");
+    assert!(html.contains("/assets/court-edicts.mjs"));
+    assert!(edicts_mod.contains("hunk-censure") && edicts_mod.contains("data-uncheck-rejected"));
+    assert!(edicts_mod.contains("data-from-plan") && edicts_mod.contains("plan-exec"));
+    assert!(edicts_mod.contains("data-revise") && edicts_mod.contains("revise-exec-"));
+    let asset_resp = super::asset(axum::extract::Path("court-edicts.mjs".into())).await;
+    assert_eq!(asset_resp.status(), axum::http::StatusCode::OK);
 
     std::fs::remove_dir_all(root).unwrap();
 }

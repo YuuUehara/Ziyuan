@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::Event;
 use std::collections::HashMap;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use ziyuan_app::{AppError, RevertReport, Session};
+use ziyuan_app::{AppError, DoctorReport, RevertReport, Session};
 use ziyuan_core::{AgentId, Office, TaskId, Verdict};
 use ziyuan_governance::{Court, Task};
 use ziyuan_runtime::Outcome;
@@ -100,6 +100,8 @@ pub(crate) enum Modal {
     Notice(String),
     /// 安全回滚预览：核验通过且有可回滚文件时按 `y` 确认，其他键关闭。
     Revert(RevertReport),
+    /// 脉案自检（严格只读，不落盘、不回显密文）：按 `r` 刷新，其他键关闭。
+    Doctor(DoctorReport),
 }
 
 #[derive(Clone)]
