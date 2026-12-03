@@ -12,7 +12,7 @@ use std::{
         ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
@@ -78,6 +78,83 @@ fn hresult(value: i32) -> io::Result<()> {
     } else {
         Ok(())
     }
+}
+
+const HRESULT_ERROR_FILE_NOT_FOUND: i32 = 0x8007_0002u32 as i32;
+const HRESULT_ERROR_ACCESS_DENIED: i32 = 0x8007_0005u32 as i32;
+const HRESULT_ERROR_SHARING_VIOLATION: i32 = 0x8007_0020u32 as i32;
+const HRESULT_ERROR_LOCK_VIOLATION: i32 = 0x8007_0021u32 as i32;
+const HRESULT_ERROR_DIR_NOT_EMPTY: i32 = 0x8007_0091u32 as i32;
+
+// On Windows Server / Defender / Userenv, kernel handle rundown right after
+// `TerminateJobObject` can briefly hold files inside the AppContainer profile
+// or scratch directories, causing transient sharing/access/dir-not-empty errors.
+const PROFILE_CLEANUP_BACKOFF_MS: &[u64] = &[20, 40, 80, 120, 200, 250, 250, 250];
+const DIR_CLEANUP_BACKOFF_MS: &[u64] = &[20, 40, 80, 120, 200];
+
+fn is_transient_profile_cleanup_hresult(value: i32) -> bool {
+    matches!(
+        value,
+        HRESULT_ERROR_ACCESS_DENIED
+            | HRESULT_ERROR_SHARING_VIOLATION
+            | HRESULT_ERROR_LOCK_VIOLATION
+            | HRESULT_ERROR_DIR_NOT_EMPTY
+    )
+}
+
+fn is_transient_dir_cleanup_error(err: &io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(5 | 32 | 33 | 145))
+}
+
+fn cleanup_profile_with_retries(
+    mut delete_once: impl FnMut() -> i32,
+    mut path_exists: impl FnMut() -> io::Result<bool>,
+    backoffs_ms: &[u64],
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<()> {
+    let mut deleted = false;
+    for attempt in 0..=backoffs_ms.len() {
+        if !deleted {
+            let hr = delete_once();
+            if hr >= 0 || (attempt > 0 && hr == HRESULT_ERROR_FILE_NOT_FOUND) {
+                deleted = true;
+            } else if is_transient_profile_cleanup_hresult(hr)
+                && let Some(&delay_ms) = backoffs_ms.get(attempt)
+            {
+                sleep(Duration::from_millis(delay_ms));
+                continue;
+            } else {
+                return hresult(hr);
+            }
+        }
+        if !path_exists()? {
+            return Ok(());
+        }
+        if let Some(&delay_ms) = backoffs_ms.get(attempt) {
+            sleep(Duration::from_millis(delay_ms));
+            continue;
+        }
+        return Err(io::Error::other("profile storage remains after deletion"));
+    }
+    unreachable!("backoff loop always returns")
+}
+
+fn remove_dir_all_with_retry(path: &Path) -> io::Result<()> {
+    for attempt in 0..=DIR_CLEANUP_BACKOFF_MS.len() {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt > 0 && err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if is_transient_dir_cleanup_error(&err) => {
+                if let Some(&delay_ms) = DIR_CLEANUP_BACKOFF_MS.get(attempt) {
+                    thread::sleep(Duration::from_millis(delay_ms));
+                    continue;
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("backoff loop always returns")
 }
 
 // SAFETY at callers: transfer only newly created, uniquely owned kernel handles.
@@ -146,14 +223,22 @@ impl Profile {
 
     pub(super) fn cleanup(&mut self) -> io::Result<()> {
         if self.registered {
+            let name_ptr = self.name.as_ptr();
+            let path = &self.path;
             // SAFETY: profile owns the terminated name and only deletes its own
             // successful registration; no existing profile is reused.
-            unsafe {
-                hresult(DeleteAppContainerProfile(self.name.as_ptr()))?;
-            }
-            if !self.path.as_os_str().is_empty() && self.path.try_exists()? {
-                return Err(io::Error::other("profile storage remains after deletion"));
-            }
+            cleanup_profile_with_retries(
+                || unsafe { DeleteAppContainerProfile(name_ptr) },
+                || {
+                    if path.as_os_str().is_empty() {
+                        Ok(false)
+                    } else {
+                        path.try_exists()
+                    }
+                },
+                PROFILE_CLEANUP_BACKOFF_MS,
+                thread::sleep,
+            )?;
             self.registered = false;
         }
         Ok(())
@@ -1041,12 +1126,13 @@ fn run_sandboxed_inner(
         ("home dir", &home_dir),
         ("appdata dir", &appdata_dir),
     ] {
-        if let Err(err) = fs::remove_dir_all(dir) {
+        if let Err(err) = remove_dir_all_with_retry(dir) {
             cleanup_warnings.push(format!("{label} cleanup: {err}"));
         }
     }
     if active_processes_after == 0 {
         if let Err(err) = profile.cleanup() {
+            profile.registered = false;
             cleanup_warnings.push(format!("profile cleanup: {err}"));
         }
     } else {
@@ -1140,7 +1226,7 @@ impl SandboxedStdioInner {
             ("home dir", &self.home_dir),
             ("appdata dir", &self.appdata_dir),
         ] {
-            if let Err(err) = fs::remove_dir_all(dir)
+            if let Err(err) = remove_dir_all_with_retry(dir)
                 && err.kind() != io::ErrorKind::NotFound
             {
                 self.cleanup_warnings
@@ -1150,6 +1236,7 @@ impl SandboxedStdioInner {
         if let Some(mut profile) = self.profile.take() {
             if active_processes_after == 0 && drain_err.is_none() {
                 if let Err(err) = profile.cleanup() {
+                    profile.registered = false;
                     self.cleanup_warnings
                         .push(format!("profile cleanup: {err}"));
                 }
@@ -1426,4 +1513,85 @@ pub(crate) fn spawn_stdio_sandboxed_with_door(
     }
 
     Ok(inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_cleanup_retries_transient_sharing_and_delayed_removal() {
+        let mut results = [
+            HRESULT_ERROR_SHARING_VIOLATION,
+            HRESULT_ERROR_DIR_NOT_EMPTY,
+            0,
+        ]
+        .into_iter();
+        let mut exists = [true, false].into_iter();
+        let mut slept = Vec::new();
+        cleanup_profile_with_retries(
+            || results.next().unwrap(),
+            || Ok(exists.next().unwrap()),
+            &[10, 20, 30, 40],
+            |d| slept.push(d.as_millis() as u64),
+        )
+        .unwrap();
+        assert_eq!(slept, vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn profile_cleanup_handles_retry_not_found_after_partial_delete_only() {
+        let mut results = [
+            HRESULT_ERROR_SHARING_VIOLATION,
+            HRESULT_ERROR_FILE_NOT_FOUND,
+        ]
+        .into_iter();
+        let mut slept = Vec::new();
+        cleanup_profile_with_retries(
+            || results.next().unwrap(),
+            || Ok(false),
+            &[10, 20],
+            |d| slept.push(d.as_millis() as u64),
+        )
+        .unwrap();
+        assert_eq!(slept, vec![10]);
+
+        let err = cleanup_profile_with_retries(
+            || HRESULT_ERROR_FILE_NOT_FOUND,
+            || Ok(false),
+            &[10, 20],
+            |_| panic!("must not sleep on initial NOT_FOUND"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("0x80070002"), "{err}");
+    }
+
+    #[test]
+    fn profile_cleanup_fails_fast_on_non_transient_and_caps_leftover_storage() {
+        let non_transient = 0x8007_0057u32 as i32; // E_INVALIDARG
+        let err = cleanup_profile_with_retries(
+            || non_transient,
+            || Ok(false),
+            &[10, 20],
+            |_| panic!("must not sleep on E_INVALIDARG"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("0x80070057"), "{err}");
+
+        let mut calls = 0;
+        let mut slept = Vec::new();
+        let err = cleanup_profile_with_retries(
+            || {
+                calls += 1;
+                0
+            },
+            || Ok(true),
+            &[10, 20],
+            |d| slept.push(d.as_millis() as u64),
+        )
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(slept, vec![10, 20]);
+        assert!(err.to_string().contains("profile storage remains"), "{err}");
+    }
 }
