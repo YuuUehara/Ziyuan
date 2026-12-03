@@ -100,6 +100,7 @@ const VIEWER_POSTS: &[&str] = &[
     "/api/text/{project}/blocks/{block}/references/preview",
     "/api/text/{project}/materials/validate",
     "/api/text/{project}/materials/preview",
+    "/api/text/{project}/materials/bundle/preview",
 ];
 
 pub(crate) async fn require_token(

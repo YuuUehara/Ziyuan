@@ -19,7 +19,9 @@ test("entry exports the same mount and model used by the page", () => {
 });
 test("page imports the actual editor, uses a persistent host and retains API conflict bodies", async () => {
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
+  const importExport=await readFile(new URL("./text-import-export.mjs",import.meta.url),"utf8");
   assert.match(html,/import\(`\/assets\/human-editor\.mjs/);
+  assert.match(html,/import\("\/assets\/text-import-export\.mjs"\)/);
   assert.ok(!html.includes('<script type="module">'), "page script must stay classic so a failed module load cannot break login");
   assert.match(html,/id="text-human-editor"/);
   assert.match(html,/id="text-model-drawer"/);
@@ -30,18 +32,19 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.match(html,/error\.current = data\.current/);
   assert.ok(!html.includes("Web 尚未开放人工"));
   assert.match(html,/humanEditor\.update\(/);
-  assert.match(html,/定稿可选 TXT、Markdown 或 HTML/);
-  assert.match(html,/value="html"[^>]*>HTML（保留文学标记）/);
-  assert.match(html,/格式与编排只用于导出定稿/);
-  assert.match(html,/取回原件固定按归档字节、逐章请求/);
-  assert.match(html,/kind === "original" \? "txt" : d\.format/);
-  assert.match(html,/kind === "original" \? "chapters" : d\.layout/);
+  assert.match(importExport,/定稿可选 TXT、Markdown 或 HTML/);
+  assert.match(importExport,/value="html"[^>]*>HTML（保留文学标记）/);
+  assert.match(importExport,/格式与编排只用于导出定稿/);
+  assert.match(importExport,/取回原件固定按归档字节、逐章请求/);
+  assert.match(importExport,/kind === "original" \? "txt" : d\.format/);
+  assert.match(importExport,/kind === "original" \? "chapters" : d\.layout/);
   assert.ok(!html.includes("格式与编排不影响原件"));
+  assert.ok(!importExport.includes("格式与编排不影响原件"));
   assert.match(html,/id="materials-approve-context"/);
   assert.match(html,/\.human-target-col\s*\{/);
   assert.match(html,/\.human-target-extras\s*\{/);
   assert.ok(!html.includes("margin: 6px 0 34px"), "source/target alignment must use grid row separation, not a hardcoded 34px margin");
-  assert.match(html,/data-import-remove="/);
+  assert.match(importExport,/data-import-remove="/);
   assert.match(html,/id="text-project-qa"/);
   assert.match(html,/id="project-qa-run"/);
   assert.match(html,/enableTmSuggest:\s*true/);

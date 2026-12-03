@@ -1323,6 +1323,43 @@
   }
   .neo-gov-actions button:hover:not(:disabled) { background: var(--well); border-color: var(--line-strong); }
 
+  .source-gloss-mark {
+    display: inline; padding: 0 1px; margin: 0; border: 0; border-radius: 2px;
+    background: transparent; color: inherit; font: inherit; line-height: inherit;
+    border-bottom: 1.5px dotted var(--seal); cursor: pointer; vertical-align: baseline;
+    transition: background .15s ease, color .15s ease;
+  }
+  .source-gloss-mark[data-gloss-kind="person"] { border-bottom-color: var(--gold); }
+  .source-gloss-mark:hover, .source-gloss-mark:focus-visible {
+    background: color-mix(in srgb, var(--tint) 38%, transparent);
+    color: var(--tint-ink);
+  }
+  .source-gloss-popover {
+    margin-top: 8px; padding: 9px 11px; border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--seal); border-radius: var(--radius);
+    background: var(--sheet); color: var(--ink); box-shadow: var(--shadow-paper);
+  }
+  .source-gloss-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;
+    font-family: var(--serif); font-size: 13px; color: var(--ink);
+  }
+  .source-gloss-meta { margin: 2px 0 6px; font-size: 12px; color: var(--muted); }
+  .source-gloss-targets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .source-gloss-insert {
+    border-color: color-mix(in srgb, var(--seal) 45%, var(--line));
+    background: color-mix(in srgb, var(--tint) 24%, var(--sheet)); color: var(--tint-ink);
+  }
+  .source-gloss-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+    border: 1px solid var(--line); background: var(--well); color: var(--ink);
+  }
+  .reading-row-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .reading-issue-box {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: var(--radius); background: var(--well);
+  }
+  .reading-issue-box input { flex: 1 1 160px; min-width: 140px; }
+
   @media (max-width: 980px) {
     .neo-pillars, .neo-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .neo-grid-two { grid-template-columns: minmax(0, 1fr); }
@@ -1745,10 +1782,13 @@
                   <button class="small" id="materials-termbase-import" type="button">导入术语表 CSV</button>
                   <button class="small" id="materials-tbx-export" type="button">导出 TBX</button>
                   <button class="small" id="materials-tbx-import" type="button">导入 TBX</button>
+                  <button class="small" id="materials-bundle-export" type="button" data-view>导出跨卷资料包</button>
+                  <button class="small" id="materials-bundle-import" type="button" data-view>导入跨卷资料包</button>
                   <button class="small" id="materials-backup" type="button">导出备份文件</button>
                   <button class="small" id="materials-copy" type="button">复制恢复 JSON</button>
                   <input type="file" id="materials-tbx-file" accept=".tbx,.xml" hidden>
                   <input type="file" id="materials-termbase-file" accept=".csv,text/csv" hidden>
+                  <input type="file" id="materials-bundle-file" accept=".json,application/json" hidden>
                 </div>
               </div>
               <p class="hint" id="materials-states" aria-live="polite">
@@ -1758,6 +1798,7 @@
               </p>
               <p class="hint"><label><input type="checkbox" id="materials-simple"> 简易模式（只看名称、译法与备注，隐藏范围与称谓规则）</label></p>
               <p class="hint" id="materials-status" role="status" aria-live="polite">请选择项目后读取。</p>
+              <div id="materials-bundle-preview" class="materials-report" aria-live="polite"></div>
               <div id="materials-proposals" class="materials-report" aria-live="polite"></div>
               <div id="materials-diff" class="materials-report" aria-live="polite"></div>
               <div class="materials-qa-bar"><label class="hint" for="materials-qa-filter">筛选</label><select id="materials-qa-filter"><option value="">全部</option><option value="no_translation">没有有效译稿</option><option value="missing_paragraph">缺段</option><option value="paragraph_id_mismatch">段号不一致</option><option value="duplicate_paragraph">段号重复</option><option value="extra_paragraph">多段</option><option value="empty_translation">空译</option><option value="untranslated">疑似未翻译</option><option value="number_mismatch">数字不一致</option><option value="duplicate_text">重复译文</option><option value="term_inconsistent">术语不一致</option><option value="source_script_leak">源语字符残留</option><option value="punctuation_mismatch">标点异常</option></select><button class="small" id="materials-qa-ignore" type="button">忽略选中</button></div>
@@ -2050,6 +2091,7 @@ function ensureTextModules() {
       getChapters: () => (textProject?.outline || []).map((c) => ({ id: c.chapter, title: c.title || textLocation(c.chapter) })),
       refresh: () => loadTextProject(),
       navigate: navigateToParagraph,
+      isViewer: () => !state || !!state.viewer,
     })),
   ]).catch((e) => {
     textModulesPromise = null;
@@ -2686,11 +2728,52 @@ $("block-next")?.addEventListener("click", () => {
   const idx = textBlockId ? allBlocks.indexOf(textBlockId) : -1;
   if (idx >= 0 && idx < allBlocks.length - 1) selectTextBlock(allBlocks[idx + 1]);
 });
+let inlineGlossaryModPromise = null;
+let inlineGlossaryProjectId = null;
+let inlineGlossaryEntries = [];
+let inlineGlossaryReq = 0;
+function ensureInlineGlossaryMod() {
+  if (!inlineGlossaryModPromise) inlineGlossaryModPromise = import("/assets/glossary-inline.mjs");
+  return inlineGlossaryModPromise;
+}
+async function refreshInlineGlossaryFromMaterial(project, material) {
+  if (!project || project !== textProjectId) return;
+  try {
+    const mod = await ensureInlineGlossaryMod();
+    if (project !== textProjectId) return;
+    inlineGlossaryProjectId = project;
+    inlineGlossaryEntries = mod.extractInlineGlossaryEntries(material);
+    if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
+  } catch {}
+}
+async function ensureInlineGlossaryLoaded(project) {
+  if (!project || !state || inlineGlossaryProjectId === project) return;
+  const req = ++inlineGlossaryReq;
+  try {
+    const [mod, view] = await Promise.all([
+      ensureInlineGlossaryMod(),
+      api("/text/" + encodeURIComponent(project) + "/materials?t=" + Date.now()),
+    ]);
+    if (req !== inlineGlossaryReq || project !== textProjectId) return;
+    inlineGlossaryProjectId = project;
+    inlineGlossaryEntries = mod.extractInlineGlossaryEntries(view?.draft?.material || null);
+    if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
+  } catch {}
+}
 function renderHumanEditor() {
   updateHumanModeBar();
   const b = textBlock;
+  if (textProjectId && inlineGlossaryProjectId !== textProjectId) {
+    inlineGlossaryEntries = [];
+    ensureInlineGlossaryLoaded(textProjectId);
+  }
   const context = b && b.project === textProjectId && b.block === textBlockId
-    ? { project: textProjectId, block: textBlockId, source: b.source?.paragraphs || [] }
+    ? {
+        project: textProjectId,
+        block: textBlockId,
+        source: b.source?.paragraphs || [],
+        glossaryEntries: inlineGlossaryProjectId === textProjectId ? inlineGlossaryEntries : [],
+      }
     : null;
   if (humanEditor) humanEditor.update(context);
   else if (context) loadHumanEditor();
@@ -2729,6 +2812,7 @@ async function loadMaterialsView() {
     if (project !== textProjectId) return;
     materialsLoadedProject = project;
     materialsEditor.update(view, ticket);
+    refreshInlineGlossaryFromMaterial(project, view?.draft?.material || null);
     renderMaterialsAssociations();
     renderMaterialsState();
     setMaterialState("save", view.draft ? "服务器：已载入" : "服务器：无草稿");
@@ -2970,6 +3054,69 @@ $("materials-termbase-file")?.addEventListener("change", async (e) => {
     $("materials-status").textContent = "已合并术语表到本地草稿（未批准）；请刷新或重新读取。";
     await loadMaterialsView();
   } catch (err) { $("materials-status").textContent = "导入失败：" + materialAdvice(err.message); }
+  e.target.value = "";
+});
+$("materials-bundle-export")?.addEventListener("click", async () => {
+  if (!textProjectId) { $("materials-status").textContent = "请先选择项目。"; return; }
+  try {
+    const response = await fetch("api/text/" + encodeURIComponent(textProjectId) + "/materials/bundle");
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "导出资料包失败");
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "ziyuan-materials-bundle-" + textProjectId + ".json"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $("materials-status").textContent = "已导出跨卷结构化资料包 JSON（仅含人物、术语与称谓规则草稿，不含译稿与事件簿）。";
+  } catch (e) { $("materials-status").textContent = "导出失败：" + materialAdvice(e.message); }
+});
+$("materials-bundle-import")?.addEventListener("click", () => {
+  if (!textProjectId) { $("materials-status").textContent = "请先选择项目。"; return; }
+  $("materials-bundle-file")?.click();
+});
+$("materials-bundle-file")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file || !textProjectId) return;
+  const project = textProjectId;
+  const viewer = !state || !!state.viewer;
+  try {
+    const rawText = await file.text();
+    const response = await fetch("api/text/" + encodeURIComponent(project) + "/materials/bundle/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: rawText,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "资料包预览失败");
+    if (project !== textProjectId) return;
+    const mod = await ensureMaterialsCollabMod();
+    $("materials-status").textContent = viewer
+      ? "已完成跨卷资料包只读预览（观政模式不可写入草稿）。"
+      : "已完成跨卷资料包预览；请核对下方新增／合并计数与提示后再确认合并入本地草稿。";
+    mod.renderMaterialBundlePreviewPanel({
+      doc: document,
+      host: $("materials-bundle-preview"),
+      statusEl: $("materials-status"),
+      preview: data,
+      project,
+      viewer,
+      getCurrentProject: () => textProjectId,
+      onConfirm: async (preview) => {
+        const res = await fetch(
+          "api/text/" + encodeURIComponent(project) + "/materials/bundle/import?confirm=" + encodeURIComponent(preview.fingerprint),
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: rawText },
+        );
+        const imported = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(imported.error || "资料包导入失败");
+        $("materials-status").textContent =
+          `已将跨卷资料包合并入本地草稿（修订 ${imported.receipt?.revision || ""}，尚未批准生产上下文）：术语新增 ${imported.preview?.terms_added ?? 0} 合并 ${imported.preview?.terms_merged ?? 0}，人物新增 ${imported.preview?.persons_added ?? 0} 合并 ${imported.preview?.persons_merged ?? 0}。`;
+        await loadMaterialsView();
+      },
+      onCancel: () => { $("materials-status").textContent = "已取消跨卷资料包导入，未改动草稿。"; },
+    });
+  } catch (err) { $("materials-status").textContent = "资料包预览失败：" + materialAdvice(err.message); }
   e.target.value = "";
 });
 $("materials-qa")?.addEventListener("click", async () => {
@@ -3571,108 +3718,35 @@ $("materials-save")?.addEventListener("click", async () => {
 window.addEventListener("beforeunload", (event) => {
   if (humanEditor && humanEditor.hasDirty()) { event.preventDefault(); event.returnValue = ""; }
 });
-let importDraft = null;
-const exportDrafts = new Map();
-let exportActiveProject = null, exportEpoch = 0;
-function exportState() {
-  if (!exportDrafts.has(textProjectId)) exportDrafts.set(textProjectId, { chapters: null, format: "txt", layout: "chapters", bilingual: false, busy: false, message: "", preview: null });
-  return exportDrafts.get(textProjectId);
+let textImportExportCtrl = null;
+let textImportExportPromise = null;
+function ensureTextImportExport() {
+  if (textImportExportCtrl) return Promise.resolve(textImportExportCtrl);
+  if (!textImportExportPromise) {
+    textImportExportPromise = import("/assets/text-import-export.mjs").then((m) => {
+      textImportExportCtrl = m.mountTextImportExport({
+        doc: document,
+        api,
+        isAuthed: () => !!state,
+        isViewer: () => !state || !!state.viewer,
+        getProjectId: () => textProjectId,
+        getProject: () => textProject,
+        formatLocation: (id) => textLocation(id),
+        decodeImportedText,
+        onImported: () => loadText(),
+      });
+      return textImportExportCtrl;
+    });
+  }
+  return textImportExportPromise;
 }
 function renderExport() {
-  if (exportActiveProject !== textProjectId) { exportActiveProject = textProjectId; exportEpoch++; }
-  const host = $("text-export");
-  if (!textProjectId || textProject?.project.id !== textProjectId) { host.innerHTML = ""; return; }
-  const d = exportState(), outline = textProject.outline || [];
-  const prefix = `export-${textProjectId}`;
-  host.innerHTML = `<h3>章节导出</h3>
-    <p class="hint">下载为 TAR 归档包，内含所选文件和 manifest.json 校验清单。原件保留原始文件；定稿可选 TXT、Markdown 或 HTML。HTML 保留注音、着重、粗斜体和同范围叠加样式。章节按项目顺序导出；任何一章未定稿或已失效，整批定稿都不会导出。</p>
-    <div class="actions"><button type="button" class="small" data-view data-export-all ${d.busy ? "disabled" : ""}>全选章节</button></div>
-    <div class="text-note-list checks" role="group" aria-label="导出章节">${outline.map((c, i) => `<label><input type="checkbox" data-view data-keep data-export-chapter="${esc(c.chapter)}" id="${esc(prefix)}-chapter-${i}" ${d.chapters === null || d.chapters.includes(c.chapter) ? "checked" : ""} ${d.busy ? "disabled" : ""}> ${esc(c.title || textLocation(c.chapter))}</label>`).join("")}</div>
-    <div class="row"><label for="${esc(prefix)}-format">定稿格式<select data-view data-keep data-export-option="format" id="${esc(prefix)}-format" ${d.busy ? "disabled" : ""}><option value="txt" ${d.format === "txt" ? "selected" : ""}>TXT</option><option value="markdown" ${d.format === "markdown" ? "selected" : ""}>Markdown</option><option value="html" ${d.format === "html" ? "selected" : ""}>HTML（保留文学标记）</option></select></label>
-    <label for="${esc(prefix)}-layout">定稿编排<select data-view data-keep data-export-option="layout" id="${esc(prefix)}-layout" ${d.busy ? "disabled" : ""}><option value="chapters" ${d.layout === "chapters" ? "selected" : ""}>逐章</option><option value="book" ${d.layout === "book" ? "selected" : ""}>合并全书</option></select></label>
-    <label class="check"><input type="checkbox" data-view data-keep data-export-bilingual id="${esc(prefix)}-bilingual" ${d.bilingual ? "checked" : ""} ${d.busy || d.format === "txt" ? "disabled" : ""}> 双语对照（Markdown / HTML）</label></div>
-    <p class="hint">格式与编排只用于导出定稿。取回原件固定按归档字节、逐章请求，不沿用这两项；接口若收到其他格式或编排会拒绝。先查看文件列表和警告，再确认下载；下载时仍会重新检查材料。同一原件若包含多章，只打包一次，取回时可能包含未选章节。</p>
-    <div class="actions"><button type="button" class="small" data-view data-export-kind="original" ${d.busy || !outline.length ? "disabled" : ""}>取回原件 TAR</button><button type="button" class="small" data-view data-export-kind="finished" ${d.busy || !outline.length ? "disabled" : ""}>导出定稿 TAR</button></div>
-    <p class="hint" role="status" aria-live="polite">${esc(d.message)}</p>
-    ${d.preview ? `<div class="text-scroll"><h4>下载前预览 · ${d.kind === "original" ? "归档原件" : "有效定稿"}</h4><ul>${d.preview.files.map((f) => `<li>${esc(f.name)}（${f.length} 字节）</li>`).join("")}<li>manifest.json（校验清单）</li></ul>${(d.preview.warnings || []).map((w) => `<p class="hint">${esc(w)}</p>`).join("")}<details class="text-material"><summary>查看校验清单</summary><pre>${esc(JSON.stringify(d.preview.manifest, null, 2))}</pre></details></div><div class="actions"><button type="button" class="small" data-view data-export-confirm ${d.busy ? "disabled" : ""}>确认下载 TAR</button><button type="button" class="small" data-view data-export-cancel ${d.busy ? "disabled" : ""}>取消</button></div>` : ""}`;
+  if (textImportExportCtrl) textImportExportCtrl.renderExport();
+  else ensureTextImportExport().then((c) => c.renderExport());
 }
-$("text-export").addEventListener("change", (e) => {
-  const d = exportState();
-  if (e.target.hasAttribute("data-export-chapter")) d.chapters = [...$("text-export").querySelectorAll("[data-export-chapter]:checked")].map((el) => el.dataset.exportChapter);
-  if (e.target.dataset.exportOption) {
-    d[e.target.dataset.exportOption] = e.target.value;
-    if (d.format === "txt") d.bilingual = false;
-  }
-  if (e.target.hasAttribute("data-export-bilingual")) d.bilingual = e.target.checked;
-  d.preview = null; d.message = "选择已修改，下载前将重新预览。";
-  renderExport();
-});
-$("text-export").addEventListener("click", (e) => {
-  if (e.target.hasAttribute("data-export-all")) { const d = exportState(); d.chapters = null; d.preview = null; renderExport(); }
-  if (e.target.dataset.exportKind) downloadTextExport(e.target.dataset.exportKind);
-  if (e.target.hasAttribute("data-export-confirm")) downloadTextExport(exportState().kind, true);
-  if (e.target.hasAttribute("data-export-cancel")) { const d = exportState(); d.preview = null; d.message = "已取消下载。"; renderExport(); }
-});
-async function downloadTextExport(kind, confirmed = false) {
-  const d = exportState(), project = textProjectId, epoch = exportEpoch;
-  if (d.busy || (confirmed && !d.preview)) return;
-  const chapters = (textProject.outline || []).filter((c) => d.chapters === null || d.chapters.includes(c.chapter)).map((c) => c.chapter);
-  if (!chapters.length) { d.message = "请至少选择一章。"; renderExport(); return; }
-  const current = () => project === textProjectId && epoch === exportEpoch;
-  const format = kind === "original" ? "txt" : d.format;
-  const layout = kind === "original" ? "chapters" : d.layout;
-  const query = new URLSearchParams({ kind, format, layout, chapters: chapters.join(",") });
-  if (kind === "finished" && d.bilingual && format !== "txt") query.set("bilingual", "true");
-  if (confirmed) query.set("snapshot", d.preview.manifest.snapshot_sha256);
-  const path = `/text/${encodeURIComponent(project)}/export?${query}`;
-  d.busy = true; d.message = confirmed ? "正在重新检查并打包…" : "正在检查并预览…";
-  if (!confirmed) d.preview = null;
-  renderExport();
-  try {
-    if (!confirmed) {
-      const preview = await api(path + "&preview=true");
-      if (!current()) return;
-      d.preview = preview; d.kind = kind; d.message = "请检查文件与转换警告，再确认下载。";
-      return;
-    }
-    const response = await fetch("api" + path);
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || `下载失败（HTTP ${response.status}）`);
-    }
-    if (response.headers.get("Content-Type") !== "application/x-tar") throw new Error("服务器未返回 TAR，未触发下载。");
-    const blob = await response.blob();
-    if (!current()) return;
-    const url = URL.createObjectURL(blob), link = document.createElement("a");
-    link.href = url; link.download = `ziyuan-${project.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 80)}.tar`;
-    document.body.appendChild(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    d.preview = null;
-    d.message = "已开始下载 TAR（含文件与清单）。";
-  } catch (e) { if (current()) { d.preview = null; d.message = `导出失败：${e.message}`; } }
-  finally { d.busy = false; if (current()) renderExport(); }
-}
-function importState() {
-  const projLang = textProject?.project?.source_language || "ja";
-  if (!importDraft || importDraft.project !== textProjectId) {
-    importDraft = {
-      project: textProjectId,
-      sourceLanguage: projLang,
-      rawFiles: [],
-      files: [],
-      ruby: projLang === "ja",
-      heading: "",
-      textParagraphs: "lines",
-      splitLongParagraphs: true,
-      titles: [],
-      expandedChapters: new Set(),
-      preview: null,
-      busy: false,
-      message: "",
-      revision: 0,
-    };
-  }
-  return importDraft;
+function renderImport() {
+  if (textImportExportCtrl) textImportExportCtrl.renderImport();
+  else ensureTextImportExport().then((c) => c.renderImport());
 }
 // All source strings are escaped; only these fixed tags are ever generated.
 function sourceInlineHtml(p) {
@@ -3683,125 +3757,6 @@ function sourceInlineHtml(p) {
     return esc(i.text || "");
   }).join("");
 }
-function renderImport() {
-  const box = $("text-import");
-  const d = importState();
-  if (!textProjectId || !textProject || textProject.project.id !== textProjectId || textProject.project.chapters) {
-    box.replaceChildren(); delete box.dataset.project; return;
-  }
-  if (!state || state.viewer) {
-    box.textContent = "观政只读：请由持有写权限的用户预览并导入原文。"; return;
-  }
-  // Polling must not replace live inputs, their focus, or selected browser files.
-  if (box.dataset.project === d.project && box.dataset.revision === String(d.revision)) return;
-  const files = box.dataset.project === d.project ? $("import-files") : null;
-  box.dataset.project = d.project; box.dataset.revision = String(d.revision);
-  const disabled = d.busy ? "disabled" : "";
-  box.innerHTML = `<h4>导入 TXT / Markdown</h4><p class="hint">仅空项目可一次导入；不追加、不替换。支持 UTF-8 及常见旧编码（日语 JIS：Shift_JIS／ISO-2022-JP／EUC-JP；韩语 EUC-KR／CP949；西欧语种 Windows-1252／ISO-8859-1）；全部原文合计上限 8 MiB（JSON 请求上限 24 MiB）。用上移／下移调整章序，改动后须重新预览。</p>
-    <label>解码语言覆盖（默认沿用项目语种，仅用于本次旧编码识别与默认注音，不改项目语种） <select id="import-language" ${disabled}>
-      <option value="ja" ${d.sourceLanguage === "ja" ? "selected" : ""}>日语（ja · Shift_JIS / EUC-JP / ISO-2022-JP 与青空文库注音）</option>
-      <option value="en" ${d.sourceLanguage === "en" ? "selected" : ""}>英语（en · UTF-8 / Windows-1252）</option>
-      <option value="ko" ${d.sourceLanguage === "ko" ? "selected" : ""}>韩语（ko · UTF-8 / EUC-KR / CP949）</option>
-      <option value="fr" ${d.sourceLanguage === "fr" ? "selected" : ""}>法语（fr · UTF-8 / Windows-1252）</option>
-      <option value="de" ${d.sourceLanguage === "de" ? "selected" : ""}>德语（de · UTF-8 / Windows-1252）</option>
-      <option value="ru" ${d.sourceLanguage === "ru" ? "selected" : ""}>俄语（ru · UTF-8）</option>
-      <option value="es" ${d.sourceLanguage === "es" ? "selected" : ""}>西班牙语（es · UTF-8 / Windows-1252）</option>
-      <option value="it" ${d.sourceLanguage === "it" ? "selected" : ""}>意大利语（it · UTF-8 / Windows-1252）</option>
-      <option value="auto" ${d.sourceLanguage === "auto" ? "selected" : ""}>自动探测旧编码</option>
-    </select></label>
-    <label>选择文件 <input type="file" id="import-files" multiple accept=".txt,.md,.markdown" ${disabled}></label>
-    <ol>${d.files.map((f, i) => `<li><div class="row"><span>${esc(f.name)}</span><span class="shrink"><button type="button" class="small" data-import-move="${i}" data-step="-1" ${i === 0 ? "disabled" : disabled}>上移</button> <button type="button" class="small" data-import-move="${i}" data-step="1" ${i === d.files.length - 1 ? "disabled" : disabled}>下移</button> <button type="button" class="small" data-import-remove="${i}" ${disabled}>移除</button></span></div></li>`).join("")}</ol>
-    <label>TXT 分段 <select id="import-paragraphs" ${disabled}><option value="lines" ${d.textParagraphs === "lines" ? "selected" : ""}>每个非空行一段（常见小说排版）</option><option value="blank_lines" ${d.textParagraphs === "blank_lines" ? "selected" : ""}>按空行分段（段内换行保留）</option></select></label>
-    <label><input id="import-split-long" type="checkbox" ${d.splitLongParagraphs ? "checked" : ""} ${disabled}>TXT 过长段落拆为工作段</label>
-    <p class="hint">选项只影响 TXT。过长段落优先沿句末拆开，预览会说明拆分位置；归档原件保持原样。若原文只是为了排版而换行，请选择「按空行分段」。</p>
-    <label><input id="import-ruby" type="checkbox" ${d.ruby ? "checked" : ""} ${disabled}>显式识别注音 ruby（支持日语青空文库《》与 HTML &lt;ruby&gt;）</label>
-    <label>MD 分章 <select id="import-heading" ${disabled}><option value="">不分章</option><option value="1" ${d.heading === "1" ? "selected" : ""}>一级标题</option><option value="2" ${d.heading === "2" ? "selected" : ""}>二级标题</option></select></label>
-    <button type="button" id="import-preview" ${d.busy || !d.files.length ? "disabled" : ""}>${d.busy ? "处理中…" : (!d.preview ? "生成预览" : "重新预览")}</button>
-    <p role="status" class="hint">${esc(d.message)}</p>
-    <div id="import-chapters" class="text-scroll" role="region" aria-label="章节导入预览，可滚动" tabindex="0" ${d.preview ? "" : "hidden"}>${d.preview ? `<p>预览共 ${d.preview.chapters.length} 章（未写入，可滚动核对内容）。</p>` + d.preview.chapters.map((c, i) => {
-      const p = c.parsing || {}, paras = c.paragraphs || [], warnings = p.warnings || [];
-      const expanded = d.expandedChapters?.has(i), limit = 120;
-      const shownParas = (!expanded && paras.length > 200) ? paras.slice(0, limit) : paras;
-      const rubyCount = paras.reduce((n, para) => n + (para.inlines || []).filter((x) => x.kind === "ruby").length, 0);
-      const shownWarnings = warnings.slice(0, 50).map((w) => `<p class="hint">警告（第 ${esc(w.byte_start)}–${esc(w.byte_end)} 字节）：${esc(w.message)}</p>`).join("");
-      const extraWarnings = warnings.length > 50 ? `<details class="hint"><summary>查看其余 ${warnings.length - 50} 条警告</summary>${warnings.slice(50).map((w) => `<p>警告（第 ${esc(w.byte_start)}–${esc(w.byte_end)} 字节）：${esc(w.message)}</p>`).join("")}</details>` : "";
-      const expandBtn = (!expanded && paras.length > 200) ? `<p class="hint">此处先展示前 ${limit} 段（本章共 ${paras.length} 段，全部内容均已纳入预览与指纹校验）。</p><button type="button" class="small" data-import-expand="${i}" ${disabled}>展开本章全部 ${paras.length} 段</button>` : "";
-      return `<div class="text-material"><label>章 ${i + 1} 标题 <input type="text" data-import-title="${i}" value="${esc(d.titles[i] ?? p.title ?? c.source_name)}" ${disabled}></label><p>${esc(c.source_name)} · ${esc(p.format)} · 字节 ${esc(p.byte_start)}–${esc(p.byte_end)} · ${paras.length} 段 · ${(c.blocks || []).length} 组 · ${rubyCount} 处注音 · ${warnings.length} 条警告</p>${shownWarnings}${extraWarnings}${shownParas.map((para) => `<p class="text-para">${sourceInlineHtml(para)}</p>`).join("")}${expandBtn}</div>`;
-    }).join("") : ""}</div>
-    <button type="button" id="import-confirm" ${d.busy || !d.preview || d.dirty ? "disabled" : ""}>确认预览并导入</button>`;
-  if (files) {
-    files.disabled = d.busy;
-    if (!d.files.length) files.value = "";
-    $("import-files").replaceWith(files);
-  }
-}
-function invalidateImport() {
-  const d = importState(); d.dirty = true; d.message = "内容、顺序或标题已修改，必须重新预览。"; d.revision++; renderImport();
-}
-async function submitImport(confirm) {
-  const d = importState();
-  if (!state || state.viewer || d.busy || !d.files.length || (confirm && (!d.preview || d.dirty))) return;
-  const body = { files: d.files, options: { parsing: { ruby: d.ruby, heading_level: d.heading ? Number(d.heading) : null, text_paragraphs: d.textParagraphs, split_long_paragraphs: d.splitLongParagraphs }, chapter_titles: d.titles } };
-  if (confirm) body.fingerprint = d.preview.fingerprint;
-  if (new TextEncoder().encode(JSON.stringify(body)).length > 24 * 1024 * 1024) {
-    d.message = "编码后的 JSON 请求超过 HTTP 24 MiB 上限，请拆成多个项目。"; d.revision++; renderImport(); return;
-  }
-  d.busy = true; d.message = confirm ? "正在导入…" : "正在预览（不会写入）…"; d.revision++; renderImport();
-  try {
-    const result = await api(`/text/${encodeURIComponent(d.project)}/import${confirm ? "" : "/preview"}`, body);
-    if (confirm) {
-      d.preview = null; d.message = "已导入。";
-      if (textProjectId === d.project) await loadText();
-    } else {
-      d.preview = result; d.dirty = false; d.expandedChapters = new Set();
-      d.titles = result.options.chapter_titles.slice();
-      d.message = "请核对章序、标题、原文字节范围、段落及警告；修改后须重新预览。";
-    }
-  } catch (e) {
-    d.message = `操作失败：${e.message}${confirm ? "。请先刷新项目核对结果，不要盲目重试。" : ""}`;
-    if (confirm) d.dirty = true;
-  } finally { d.busy = false; d.revision++; if (importDraft === d) renderImport(); }
-}
-$("text-import").addEventListener("click", (e) => {
-  const d = importState(); if (!state || state.viewer || d.busy) return;
-  const move = e.target.closest("[data-import-move]");
-  if (move) {
-    const i = Number(move.dataset.importMove), j = i + Number(move.dataset.step);
-    if (j >= 0 && j < d.files.length) { [d.files[i], d.files[j]] = [d.files[j], d.files[i]]; d.titles = []; d.preview = null; invalidateImport(); }
-  }
-  const remove = e.target.closest("[data-import-remove]");
-  if (remove) {
-    const i = Number(remove.dataset.importRemove);
-    if (i >= 0 && i < d.files.length) {
-      d.files.splice(i, 1);
-      d.titles = [];
-      d.preview = null;
-      if (!d.files.length) {
-        d.dirty = true;
-        d.message = "已清空待导入文件列表，请重新选择文件。";
-        d.revision++;
-        renderImport();
-      } else {
-        invalidateImport();
-      }
-    }
-    return;
-  }
-  const expand = e.target.closest("[data-import-expand]");
-  if (expand) { d.expandedChapters ||= new Set(); d.expandedChapters.add(Number(expand.dataset.importExpand)); d.revision++; renderImport(); return; }
-  if (e.target.id === "import-preview") submitImport(false);
-  if (e.target.id === "import-confirm") submitImport(true);
-});
-$("text-import").addEventListener("input", (e) => {
-  const d = importState(); if (d.busy || !state || state.viewer) return;
-  if (e.target.dataset.importTitle !== undefined) {
-    if (!d.titles.length) d.titles = d.preview.chapters.map((c) => c.parsing?.title || c.source_name);
-    d.titles[Number(e.target.dataset.importTitle)] = e.target.value;
-    d.dirty = true; $("import-confirm").disabled = true;
-    d.message = "章节标题已修改，必须重新预览后才能确认。";
-    $("text-import").querySelector('[role="status"]').textContent = d.message;
-  }
-});
 
 // 新建文本项目：只建空项目，导入仍走上面的预览／确认流程。
 function openNewProjectDialog() {
@@ -3856,49 +3811,6 @@ $("text-new-project-form")?.addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
-$("text-import").addEventListener("change", async (e) => {
-  const d = importState(); if (d.busy || !state || state.viewer) return;
-  if (e.target.id === "import-language") {
-    d.sourceLanguage = e.target.value;
-    d.ruby = d.sourceLanguage === "ja";
-    d.titles = []; d.preview = null;
-    if (d.rawFiles && d.rawFiles.length) {
-      try {
-        const hint = d.sourceLanguage === "auto" ? null : d.sourceLanguage;
-        const decoded = await Promise.all(d.rawFiles.map(async (f) => ({ name: f.name, ...(await decodeImportedText(f.buffer, f.name, hint)) })));
-        d.files = decoded.map(({ name, text }) => ({ name, text }));
-      } catch (err) {
-        d.files = []; d.message = `按所选语言重新解码失败：${err.message}`;
-        d.dirty = true; d.revision++; renderImport(); return;
-      }
-    }
-    invalidateImport();
-    return;
-  }
-  if (e.target.id === "import-paragraphs") { d.textParagraphs = e.target.value; d.titles = []; d.preview = null; invalidateImport(); }
-  if (e.target.id === "import-split-long") { d.splitLongParagraphs = e.target.checked; d.titles = []; d.preview = null; invalidateImport(); }
-  if (e.target.id === "import-ruby") { d.ruby = e.target.checked; d.titles = []; d.preview = null; invalidateImport(); }
-  if (e.target.id === "import-heading") { d.heading = e.target.value; d.titles = []; d.preview = null; invalidateImport(); }
-  if (e.target.id === "import-files") {
-    const files = [...e.target.files]; d.busy = true; d.preview = null; d.titles = []; d.message = "正在解码文件（UTF-8 / 旧编码）…"; d.revision++; renderImport();
-    try {
-      if (files.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024) throw new Error("导入原文合计超过 8 MiB 上限，请拆成多个项目");
-      const rawFiles = await Promise.all(files.map(async (f) => ({ name: f.name, buffer: await f.arrayBuffer() })));
-      const sourceLanguage = d.sourceLanguage === "auto" ? null : (d.sourceLanguage || textProject?.project?.source_language || null);
-      const decoded = await Promise.all(rawFiles.map(async (f) => ({ name: f.name, ...(await decodeImportedText(f.buffer, f.name, sourceLanguage)) })));
-      if (decoded.reduce((n, f) => n + new TextEncoder().encode(f.text).length, 0) > 8 * 1024 * 1024) {
-        throw new Error("解码后原文合计超过 8 MiB 上限，请拆成多个项目");
-      }
-      d.rawFiles = rawFiles;
-      d.files = decoded.map(({ name, text }) => ({ name, text }));
-      const jisEncodings = [...new Set(decoded.filter((f) => f.encoding !== "UTF-8").map((f) => f.encoding))];
-      d.message = jisEncodings.length
-        ? `已自动按 ${jisEncodings.join(" / ")} 解码（导入时按 UTF-8 保存）；请用上移／下移明确核对文件顺序，再预览。`
-        : "请用上移／下移明确核对文件顺序，再预览。";
-    } catch (e) { d.rawFiles = []; d.files = []; d.message = `文件读取失败：${e.message}`; }
-    finally { d.busy = false; d.dirty = true; d.revision++; if (importDraft === d) renderImport(); }
-  }
-});
 // 「项目/块/段」→ 未保存的朱批：重绘、刷新与关页都不丢（只在本标签页，存 sessionStorage）。
 const textDrafts = (() => {
   try { return JSON.parse(sessionStorage.getItem("ziyuan-text-drafts") || "{}"); } catch { return {}; }
@@ -3909,9 +3821,6 @@ function textDraftKey(paragraph) {
 function textDraftSave() {
   try { sessionStorage.setItem("ziyuan-text-drafts", JSON.stringify(textDrafts)); } catch {}
 }
-let notesCache = [];
-let noteEditing = null;    // 正在改的札记 ID
-const noteFilters = { search: "", kind: "" };
 
 // 地址栏记下所在的项目与块，刷新或书签都能回到原处。
 function textSelection() {
@@ -4446,90 +4355,34 @@ function gotoTask(id) {
   preserve(render);
 }
 
-// ---- 御笔札记：全局一份，按项目/种类/检索词列出 ----
-async function loadNotes() {
-  const params = new URLSearchParams();
-  if (noteFilters.search) params.set("search", noteFilters.search);
-  if (noteFilters.kind) params.set("kind", noteFilters.kind);
-  try {
-    notesCache = await api("/notes" + (params.size ? "?" + params : ""));
-    $("note-status").textContent = notesCache.length ? `共 ${notesCache.length} 条` : "";
-  } catch (e) {
-    notesCache = [];
-    $("note-status").textContent = `无法加载札记：${e.message}`;
+// ---- 御笔札记（/assets/notes-panel.mjs）：全局一份，按项目/种类/检索词列出 ----
+let notesCtrl = null;
+let notesPromise = null;
+function ensureNotesPanel() {
+  if (notesCtrl) return Promise.resolve(notesCtrl);
+  if (!notesPromise) {
+    notesPromise = import("/assets/notes-panel.mjs").then((m) => {
+      notesCtrl = m.mountNotesPanel({
+        doc: document,
+        api,
+        isAuthed: () => !!state,
+        isViewer: () => !state || !!state.viewer,
+        getSelection: () => ({ project: textProjectId, block: textBlockId, paragraph: textPicked }),
+        formatLocation: (id) => textLocation(id),
+        confirmAction: (msg) => confirm(msg),
+      });
+      return notesCtrl;
+    });
   }
-  renderNotes();
+  return notesPromise;
 }
-function renderNotes() {
-  const list = $("note-list");
-  const top = list.scrollTop;
-  list.innerHTML = notesCache.length
-    ? notesCache.map((n) => `<article class="text-note">` +
-        `<div><span class="badge">${n.kind === "word" ? "词语" : "段落"}</span> <span class="src">${esc(n.source)}</span> → <span class="zh">${esc(n.zh)}</span></div>` +
-        (n.remark ? `<div class="hint">${esc(n.remark)}</div>` : "") +
-        (n.project ? `<div class="hint">出处：${esc(n.project.slice(0, 8))}…${n.block ? " · " + esc(textLocation(n.block)) : ""}${n.paragraph ? " · " + esc(textLocation(n.paragraph)) : ""}</div>` : "") +
-        `<div class="actions">` +
-        `<button type="button" class="small" data-note-action="promote" data-note-id="${esc(n.id)}" title="并入当前项目的上下文草稿；之后须 text context approve 才生效">并入草稿</button>` +
-        `<button type="button" class="small" data-note-action="edit" data-note-id="${esc(n.id)}">改</button>` +
-        `<button type="button" class="small reject" data-note-action="remove" data-note-id="${esc(n.id)}">删</button>` +
-        `</div></article>`).join("")
-    : `<p class="empty">尚无札记。选中一段，写上认可的译法，按「记下」。</p>`;
-  list.scrollTop = top;
-}
-function resetNoteEditor() {
-  noteEditing = null;
-  $("note-submit").textContent = "记下";
-  $("note-cancel").hidden = true;
-  for (const id of ["note-source", "note-zh", "note-remark"]) $(id).value = "";
-  $("note-new-kind").value = "word";
+async function loadNotes() {
+  const ctrl = await ensureNotesPanel();
+  await ctrl.load();
 }
 async function onNoteAction(action, id) {
-  if (!state || state.viewer) return;
-  const note = notesCache.find((n) => n.id === id);
-  if (!note) return;
-  const result = $("note-result");
-  if (action === "edit") {
-    noteEditing = id;
-    $("note-new-kind").value = note.kind;
-    $("note-source").value = note.source;
-    $("note-zh").value = note.zh;
-    $("note-remark").value = note.remark || "";
-    $("note-submit").textContent = "保存修改";
-    $("note-cancel").hidden = false;
-    result.textContent = `正在修改札记 ${id.slice(0, 8)}…（改完按「保存修改」）`;
-    result.classList.remove("error");
-    $("note-zh").focus();
-    return;
-  }
-  if (action === "remove") {
-    if (!confirm(`删去札记「${note.source.slice(0, 20)}」？`)) return;
-    try {
-      await api(`/notes/${encodeURIComponent(id)}/remove`, {});
-      result.textContent = "已删去札记。";
-      result.classList.remove("error");
-      resetNoteEditor();
-      await loadNotes();
-    } catch (e) {
-      result.textContent = `删除失败：${e.message}`;
-      result.classList.add("error");
-    }
-    return;
-  }
-  if (action === "promote") {
-    if (!textProjectId) {
-      result.textContent = "先在左栏选一个项目，才能并入它的上下文草稿。";
-      result.classList.add("error");
-      return;
-    }
-    try {
-      const r = await api(`/notes/${encodeURIComponent(id)}/promote`, { project: textProjectId });
-      result.textContent = `已并入 ${r.path}${r.added ? "" : "（已有相同条目，未重复写）"}；须按「批准上下文」或运行 ziyuan text context approve 才生效。`;
-      result.classList.remove("error");
-    } catch (e) {
-      result.textContent = `并入失败：${e.message}`;
-      result.classList.add("error");
-    }
-  }
+  const ctrl = await ensureNotesPanel();
+  await ctrl.onAction(action, id);
 }
 // 项目或资料有变才清掉旧参考；定时刷新不能吞掉正在输入的查询与结果。
 // 状态读取不执行检索；重建和检索必须由用户明确触发。
@@ -4778,211 +4631,31 @@ $("text-card").addEventListener("change", (event) => {
     updateNoteLink();
   }
 });
-$("note-filter-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  noteFilters.search = $("note-search").value.trim();
-  noteFilters.kind = $("note-kind").value;
-  loadNotes();
-});
-$("note-cancel").addEventListener("click", resetNoteEditor);
-$("note-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!state || state.viewer) return;
-  const result = $("note-result");
-  const body = {
-    kind: $("note-new-kind").value,
-    source: $("note-source").value,
-    zh: $("note-zh").value,
-    remark: $("note-remark").value,
-  };
-  try {
-    if (noteEditing) {
-      await api(`/notes/${encodeURIComponent(noteEditing)}/edit`, body);
-      result.textContent = "札记已改。";
-    } else {
-      if (textProjectId) body.project = textProjectId;
-      if (textProjectId && textBlockId) body.block = textBlockId;
-      if (textProjectId && textBlockId && textPicked) body.paragraph = textPicked;
-      await api("/notes", body);
-      result.textContent = "已记下札记。可在左侧「并入草稿」并入当前项目的上下文。";
-    }
-    result.classList.remove("error");
-    resetNoteEditor();
-    await loadNotes();
-  } catch (e) {
-    result.textContent = `保存失败：${e.message}`;
-    result.classList.add("error");
+// ---- 作品关注（/assets/subscriptions-panel.mjs）：独立于朝廷渲染 ----
+let subscriptionsCtrl = null;
+let subscriptionsPromise = null;
+function ensureSubscriptionsPanel() {
+  if (subscriptionsCtrl) return Promise.resolve(subscriptionsCtrl);
+  if (!subscriptionsPromise) {
+    subscriptionsPromise = import("/assets/subscriptions-panel.mjs").then((m) => {
+      subscriptionsCtrl = m.mountSubscriptionsPanel({
+        doc: document,
+        api,
+        isAuthed: () => !!state,
+        isViewer: () => !state || !!state.viewer,
+        confirmAction: (msg) => confirm(msg),
+      });
+      return subscriptionsCtrl;
+    });
   }
-});
-
-// ---- 作品关注：独立于朝廷渲染，刷新不覆盖正在编辑的输入或设置 ----
-let settingsDirty = false, subscriptionBusy = false, subscriptionLoad = null;
-let subscriptionGeneration = 0, subscriptionsLoaded = false;
-function subscriptionText(tag, text, className = "") {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  node.className = className;
-  return node;
-}
-function subscriptionLink(code, title) {
-  // Never trust a URL or HTML from a source response.
-  if (/^n[0-9]{4}[a-z]{1,6}$/.test(code)) {
-    const link = subscriptionText("a", title);
-    link.href = "https://ncode.syosetu.com/" + code + "/";
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    return link;
-  }
-  if (/^kakuyomu:[0-9]{10,24}$/.test(code)) {
-    const link = subscriptionText("a", title);
-    link.href = "https://kakuyomu.jp/works/" + code.slice(9);
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    return link;
-  }
-  return subscriptionText("span", title);
-}
-function subscriptionTime(seconds) {
-  return seconds ? new Date(seconds * 1000).toLocaleString("zh-CN") : "尚未检查";
-}
-function subscriptionControls() {
-  $("subscription-writes").disabled = subscriptionBusy || !subscriptionsLoaded || !state || !!state.viewer;
-  $("subscription-panel").querySelectorAll("[data-subscription-write]").forEach((button) => {
-    button.disabled = subscriptionBusy || !state || !!state.viewer;
-  });
-  $("subscription-panel").setAttribute("aria-busy", String(subscriptionBusy || !!subscriptionLoad));
-}
-function subscriptionButton(label, action, variant = "") {
-  const button = subscriptionText("button", label, variant ? `small ${variant}` : "small");
-  button.type = "button";
-  button.dataset.subscriptionWrite = "";
-  button.addEventListener("click", action);
-  return button;
-}
-function renderSubscriptions(list, updates) {
-  const items = $("subscription-items"), notices = $("subscription-updates");
-  const positions = [items.scrollTop, notices.scrollTop];
-  items.replaceChildren();
-  notices.replaceChildren();
-  if (!list.items.length) items.append(subscriptionText("p", "尚未关注作品，添加链接或代码后手动检查。", "empty"));
-  for (const item of list.items) {
-    const card = subscriptionText("article", "", "subscription-entry");
-    card.append(subscriptionLink(item.code, item.title || item.code));
-    card.append(subscriptionText("p", `${item.code} · 作者：${item.author || "待首次检查"} · 章节：${item.chapter_count ?? "未知"}`));
-    card.append(subscriptionText("p", `上次尝试：${subscriptionTime(item.last_attempt)}；下次可定时检查：${subscriptionTime(item.next_check)}`, "hint"));
-    if (item.first_check) card.append(subscriptionText("p", "首次检查：记录当前状态，之后变化才提醒。", "hint"));
-    if (item.last_error) card.append(subscriptionText("p", `检查失败：${item.last_error}`, "error"));
-    if (state && !state.viewer) {
-      const actions = subscriptionText("div", "", "actions");
-      actions.append(subscriptionButton("取消关注", () => {
-        if (confirm(`取消关注 ${item.code}？其提醒也将移除。`)) subscriptionAction("/subscriptions/remove", {code:item.code},
-          (r) => r.found ? "已取消关注" : "作品已不在关注列表");
-      }, "reject"));
-      card.append(actions);
-    }
-    items.append(card);
-  }
-  if (!updates.updates.length) notices.append(subscriptionText("p", "暂无未读提醒。检查失败不代表没有更新，请查看每部作品的检查状态。", "empty"));
-  for (const notice of updates.updates) {
-    const card = subscriptionText("article", "", "subscription-entry");
-    card.append(subscriptionLink(notice.code, notice.observation.title));
-    const increase = notice.kind?.new_chapters?.observed_increase;
-    card.append(subscriptionText("p", increase ? `观察到章节增加 ${increase} 章（当前 ${notice.observation.chapter_count} 章）` : "作品信息有变化（不一定新增章节）"));
-    card.append(subscriptionText("p", `作者：${notice.observation.author} · ${notice.code}`));
-    card.append(subscriptionText("p", `提醒 ID：${notice.id} · ${subscriptionTime(notice.observed_at)}`, "hint"));
-    if (state && !state.viewer) card.append(subscriptionButton("标为已读", () =>
-      subscriptionAction("/subscriptions/read", {id:notice.id}, (r) => r.found ? "已标为已读" : "提醒已不存在")));
-    notices.append(card);
-  }
-  items.scrollTop = positions[0]; notices.scrollTop = positions[1];
-  if (!settingsDirty) {
-    $("subscription-enabled").checked = list.settings.enabled;
-    $("subscription-interval").value = list.settings.interval_seconds / 60;
-    $("subscription-queue").checked = !!list.settings.queue_new_chapters;
-  }
-  $("subscription-schedule").textContent = (list.settings.enabled
-    ? `服务器定时检查已开启，间隔 ${list.settings.interval_seconds / 60} 分钟；失败时会延后重试。`
-    : "服务器定时检查已关闭，不会自动联网；可手动检查。")
-    + (list.settings.queue_new_chapters ? "新章节自动入兵部驿站（交工部，只入队不执行）。" : "新章节不自动入队。");
-  $("subscription-status").textContent = `已关注 ${list.items.length} 部 · 未读提醒 ${updates.updates.length} 条`;
-  $("subscription-status").classList.remove("error");
+  return subscriptionsPromise;
 }
 function loadSubscriptions() {
-  if (subscriptionLoad) return subscriptionLoad;
-  // 关注不依赖朝廷：未建朝或 /state 失败时也能查看；写入仍须等 state 判明身份。
-  if (subscriptionBusy) return Promise.resolve();
-  const generation = subscriptionGeneration;
-  if (!subscriptionsLoaded) $("subscription-status").textContent = "正在加载作品关注…";
-  subscriptionLoad = Promise.all([api("/subscriptions"), api("/subscriptions/updates")])
-    .then(([list, updates]) => {
-      if (generation !== subscriptionGeneration) return;
-      renderSubscriptions(list, updates);
-      subscriptionsLoaded = true;
-    }).catch((e) => {
-      $("subscription-status").textContent = `无法加载作品关注：${e.message}。保留已显示内容，请稍后重试。`;
-      $("subscription-status").classList.add("error");
-    }).finally(() => { subscriptionLoad = null; subscriptionControls(); });
-  subscriptionControls();
-  return subscriptionLoad;
+  return ensureSubscriptionsPanel().then((c) => c.load());
 }
-async function subscriptionAction(path, body, message) {
-  if (subscriptionBusy || !state || state.viewer) return;
-  subscriptionBusy = true;
-  subscriptionGeneration++;
-  subscriptionControls();
-  const result = $("subscription-result");
-  result.textContent = path.endsWith("/check") ? "正在向官方接口检查，请稍候…" : "正在保存…";
-  result.classList.remove("error");
-  try {
-    const response = await api(path, body);
-    result.textContent = message(response);
-    result.classList.toggle("error", !!response.failed);
-    if (path === "/subscriptions") $("subscription-input").value = "";
-    if (path.endsWith("/settings")) settingsDirty = false;
-  } catch (e) {
-    result.textContent = `操作失败：${e.message}`;
-    result.classList.add("error");
-  } finally {
-    // An older GET may still be finishing; don't let it replace the post-write view.
-    await subscriptionLoad;
-    subscriptionBusy = false;
-    await loadSubscriptions();
-    subscriptionControls();
-  }
+function subscriptionControls() {
+  if (subscriptionsCtrl) subscriptionsCtrl.syncControls();
 }
-$("subscription-add-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  subscriptionAction("/subscriptions", {input:$("subscription-input").value.trim()}, () => "已关注；首次检查记录当前状态，之后变化才提醒。");
-});
-function subscriptionCourier(c) {
-  if (!c || c.status === "disabled") return "";
-  if (c.status === "not_founded") return "朝廷尚未建立，未入队（ziyuan init 后下次检查再入队）。";
-  if (c.status === "error") return `未入队：${c.message || "未知错误"}；提醒保留，下次检查再试。`;
-  const parts = [];
-  if (c.queued.length) parts.push(`驿站入队 ${c.queued.map((q) => "#" + q.task).join("、")}（交工部，只入队不执行）`);
-  if (c.already_queued) parts.push(`已入队过 ${c.already_queued} 件`);
-  for (const e of c.errors) parts.push(`${e.station} 未入队：${e.message}`);
-  return parts.length ? parts.join("；") + "。" : "";
-}
-function subscriptionCheckText(r) {
-  if (r.failed) return `检查失败 ${r.failed} 部；成功 ${r.checked - r.failed} 部，新增提醒 ${r.notices} 条。未能判断失败作品是否更新，请查看列表错误。`;
-  if (r.status === "empty") return "尚未关注作品，请先添加。";
-  if (r.status === "not_due") return "本次未检查：作品在 60 秒冷却中或已有检查进行，请稍后重试。";
-  return `已检查 ${r.checked} 部，新增提醒 ${r.notices} 条；首次记录不提醒，之后无变化不重复提醒。跳过 ${r.skipped} 部（冷却中或已有检查），可稍后重试。`;
-}
-$("subscription-check").addEventListener("click", () => subscriptionAction("/subscriptions/check", {}, (r) =>
-  [subscriptionCheckText(r), subscriptionCourier(r.courier)].filter(Boolean).join(" ")));
-for (const id of ["subscription-enabled", "subscription-interval", "subscription-queue"]) $(id).addEventListener("input", () => { settingsDirty = true; });
-$("subscription-settings-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const minutes = Number($("subscription-interval").value);
-  if (!Number.isSafeInteger(minutes) || minutes < 15 || !Number.isSafeInteger(minutes * 60)) {
-    $("subscription-result").textContent = "检查间隔须为至少 15 分钟的整数";
-    $("subscription-result").classList.add("error");
-    return;
-  }
-  subscriptionAction("/subscriptions/settings", {enabled:$("subscription-enabled").checked, interval_seconds:minutes * 60, queue_new_chapters:$("subscription-queue").checked}, () => "检查设置已保存");
-});
 
 // ---- 分殿：随地址栏的 # 切换 ----
 const HALLS = ["neo", "translation", "fengtian", "huagai", "wenhua", "wuying", "qiju"];

@@ -263,9 +263,6 @@ fn subscriptions_frontend_contract() {
         "for=\"subscription-queue\"",
         "兵部驿站 · 作品关注",
         "新章节自动入队（交工部，只入队不执行）",
-        "queue_new_chapters:$(\"subscription-queue\").checked",
-        "\"subscription-queue\"]) $(id).addEventListener(\"input\"",
-        "subscriptionCourier(r.courier)",
         "history.replaceState(null, \"\", \"#wuying\")",
         "id=\"subscription-input\"",
         "id=\"subscription-add\"",
@@ -279,20 +276,33 @@ fn subscriptions_frontend_contract() {
         "记录当前状态，之后变化才提醒",
         "最长约 2 小时",
         "不下载正文",
-        "settingsDirty",
-        "subscriptionLink",
         "textContent",
         "if (hall === \"wuying\") loadSubscriptions()",
-        "if (subscriptionBusy || !state || state.viewer) return;",
-        "if (r.failed)",
         "服务器程序关闭后不自动检查",
         "min=\"15\"",
         "for=\"subscription-input\"",
         "for=\"subscription-interval\"",
         "body.viewer .write",
         "overflow-wrap: anywhere",
+        "import(\"/assets/subscriptions-panel.mjs\")",
     ] {
         assert!(INDEX_HTML.contains(expected), "missing {expected}");
+    }
+    let subscriptions_src = include_str!("subscriptions-panel.mjs");
+    for expected in [
+        "queue_new_chapters: !!$(\"subscription-queue\")?.checked",
+        "\"subscription-queue\"",
+        "addEventListener(\"input\"",
+        "subscriptionCourier(r.courier)",
+        "settingsDirty",
+        "subscriptionLink",
+        "if (subscriptionBusy || !isAuthed() || isViewer()) return;",
+        "if (r.failed)",
+    ] {
+        assert!(
+            subscriptions_src.contains(expected),
+            "missing in subscriptions-panel.mjs: {expected}"
+        );
     }
     // 作品关注并入武英殿的兵部驿站，排在 GitHub 之后；不再单列一殿。
     for gone in [
@@ -327,13 +337,7 @@ fn subscriptions_frontend_contract() {
         .next()
         .unwrap();
     assert!(settings_form.contains("id=\"subscription-queue\""));
-    let subscriptions = INDEX_HTML
-        .split("// ---- 作品关注：")
-        .nth(1)
-        .unwrap()
-        .split("// ---- 分殿：")
-        .next()
-        .unwrap();
+    let subscriptions = include_str!("subscriptions-panel.mjs");
     assert!(
         !subscriptions.contains("innerHTML"),
         "source strings must use textContent"
@@ -2482,13 +2486,28 @@ async fn neo_panel_asset_and_classical_theme_contract() {
     assert!(body.contains("宣和缃帙"));
     assert!(body.contains("玄夜秉烛"));
 
-    let overlay_resp = super::asset(axum::extract::Path("court-overlays.mjs".into())).await;
-    assert_eq!(overlay_resp.status(), axum::http::StatusCode::OK);
-    let overlay_bytes = axum::body::to_bytes(overlay_resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    assert_eq!(
-        String::from_utf8(overlay_bytes.to_vec()).unwrap(),
-        include_str!("court-overlays.mjs")
-    );
+    for (name, expected_src) in [
+        ("court-overlays.mjs", include_str!("court-overlays.mjs")),
+        ("glossary-inline.mjs", include_str!("glossary-inline.mjs")),
+        (
+            "subscriptions-panel.mjs",
+            include_str!("subscriptions-panel.mjs"),
+        ),
+        ("notes-panel.mjs", include_str!("notes-panel.mjs")),
+        (
+            "text-import-export.mjs",
+            include_str!("text-import-export.mjs"),
+        ),
+    ] {
+        let resp = super::asset(axum::extract::Path(name.into())).await;
+        assert_eq!(resp.status(), axum::http::StatusCode::OK, "{name}");
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(bytes.to_vec()).unwrap(),
+            expected_src,
+            "{name}"
+        );
+    }
 }

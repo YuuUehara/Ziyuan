@@ -47,6 +47,15 @@ pub(crate) fn router() -> Router<AppState> {
             "/text/{project}/materials/termbase-tbx",
             get(termbase_tbx_export).post(termbase_tbx_import),
         )
+        .route("/text/{project}/materials/bundle", get(bundle_export))
+        .route(
+            "/text/{project}/materials/bundle/preview",
+            post(bundle_preview),
+        )
+        .route(
+            "/text/{project}/materials/bundle/import",
+            post(bundle_import),
+        )
         .route("/text/{project}/tm", get(tm_list).post(tm_add))
         .route("/text/{project}/tm/{id}/adopt", post(tm_adopt))
         .route(
@@ -328,6 +337,85 @@ async fn comment_resolve(
     })
     .await
 }
+#[derive(Default, serde::Deserialize)]
+struct BundleImportQuery {
+    #[serde(default)]
+    confirm: String,
+}
+
+async fn bundle_export(State(app): State<AppState>, UrlPath(project): UrlPath<String>) -> Response {
+    let id = match workspace(&app) {
+        Ok(id) => id,
+        Err(r) => return *r,
+    };
+    let root = app.0.config.root.clone();
+    match tokio::task::spawn_blocking(move || {
+        Translations::new(&root).export_material_bundle(&project)
+    })
+    .await
+    {
+        Ok(Ok(bundle)) => match serde_json::to_string_pretty(&bundle) {
+            Ok(text) => (
+                [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+                text,
+            )
+                .into_response(),
+            Err(e) => reply(&id, StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None),
+        },
+        Ok(Err(e)) => reply(&id, StatusCode::BAD_REQUEST, e.to_string(), None),
+        Err(e) => reply(&id, StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None),
+    }
+}
+
+async fn bundle_preview(
+    State(app): State<AppState>,
+    UrlPath(project): UrlPath<String>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let id = match workspace(&app) {
+        Ok(id) => id,
+        Err(r) => return *r,
+    };
+    let body = match body {
+        Ok(b) => b,
+        Err(_) => return reply(&id, StatusCode::BAD_REQUEST, "资料包读取失败".into(), None),
+    };
+    let root = app.0.config.root.clone();
+    run(id, move || {
+        Translations::new(&root)
+            .preview_material_bundle(&project, &body)
+            .map_err(MaterialError::Visibility)
+    })
+    .await
+}
+
+async fn bundle_import(
+    State(app): State<AppState>,
+    UrlPath(project): UrlPath<String>,
+    Query(query): Query<BundleImportQuery>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let id = match workspace(&app) {
+        Ok(id) => id,
+        Err(r) => return *r,
+    };
+    let body = match body {
+        Ok(b) => b,
+        Err(_) => return reply(&id, StatusCode::BAD_REQUEST, "资料包读取失败".into(), None),
+    };
+    let root = app.0.config.root.clone();
+    let resp = run(id, move || {
+        Translations::new(&root)
+            .import_material_bundle(&project, &body, &query.confirm)
+            .map_err(MaterialError::Visibility)
+    })
+    .await;
+    if resp.status().is_success() {
+        app.emit("changed", json!({}));
+    }
+    resp
+}
+
 async fn termbase_tbx_export(
     State(app): State<AppState>,
     UrlPath(project): UrlPath<String>,

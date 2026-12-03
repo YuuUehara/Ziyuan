@@ -1254,7 +1254,6 @@ fn text_frontend_contract() {
         "退回重修",
         "批准上下文",
         "data-text-action=\"${action}\"",
-        "data-note-action=\"promote\"",
         "data-goto-task",
         "#translation/text",
         "textHash()",
@@ -1270,6 +1269,10 @@ fn text_frontend_contract() {
     ] {
         assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
     }
+    let notes_mod = include_str!("notes-panel.mjs");
+    assert!(notes_mod.contains("\"promote\""));
+    assert!(notes_mod.contains("api(\"/notes\", body)"));
+    assert!(!notes_mod.contains("innerHTML"));
     // 三栏在窄屏（390px 落在此区间）竖排；三栏对照与札记分栏都在同一处。
     // Windows 检出可能是 CRLF。
     let html = crate::INDEX_HTML.replace("\r\n", "\n");
@@ -1312,7 +1315,6 @@ fn text_frontend_contract() {
         "id=\"block-prev\"",
         "id=\"block-next\"",
         "id=\"block-nav-pos\"",
-        "Shift_JIS",
         "id=\"text-human-editor\"",
         "import(`/assets/materials-editor.mjs",
         "id=\"text-materials-panel\"",
@@ -1357,6 +1359,11 @@ fn text_frontend_contract() {
         "/text/projects",
         "项目已建立。请在「导入原文」选文件、预览",
         "只作记录，不作核验",
+    ] {
+        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+    }
+    let import_export_mod = include_str!("text-import-export.mjs");
+    for expected in [
         "定稿可选 TXT、Markdown 或 HTML",
         "HTML（保留文学标记）",
         "value=\"html\"",
@@ -1367,9 +1374,10 @@ fn text_frontend_contract() {
         "id=\"import-paragraphs\"",
         "id=\"import-split-long\"",
         "data-import-expand",
+        "Shift_JIS",
         "全部原文合计上限 8 MiB（JSON 请求上限 24 MiB）",
     ] {
-        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+        assert!(import_export_mod.contains(expected), "missing {expected}");
     }
     assert!(!crate::INDEX_HTML.contains("格式与编排不影响原件"));
     assert!(!crate::INDEX_HTML.contains("先用 ziyuan text init"));
@@ -1381,7 +1389,6 @@ fn text_frontend_contract() {
         "textAction(`${base}/finalize`, {}",
         "textAction(`${base}/reopen`, { reason: reason.trim() }",
         "textAction(`${base}/issue`, { kind: \"translate\" }",
-        "api(\"/notes\", body)",
     ] {
         assert!(crate::INDEX_HTML.contains(write), "missing {write}");
     }
@@ -3211,6 +3218,60 @@ async fn usage_and_term_proposals_http_contract_and_viewer_boundaries() {
         assert_eq!(ledger["stages"][0]["totals"]["tasks"], json!(1));
         assert_eq!(ledger["tasks"].as_array().unwrap().len(), 1);
     }
+
+    // 5. 跨卷结构化资料包：导出与预览观政可读，确认合并观政返回 403、皇帝合并写入目标草稿。
+    let p2 = project(&root, "续卷", "アルカディアの続編です。\n");
+    let (code, _) = call(
+        &base,
+        &format!("/text/{}/materials/quick-add", p.id),
+        Some(TOKEN),
+        Some(json!({
+            "kind": "term",
+            "source": "アルカディア",
+            "target": "阿卡迪亚",
+            "category": "place",
+            "note": "卷一地名"
+        })),
+    )
+    .await;
+    assert_eq!(code, 200);
+
+    let bundle_export_route = format!("/text/{}/materials/bundle", p.id);
+    for tok in [TOKEN, VIEWER] {
+        let (code, bundle_val) = call(&base, &bundle_export_route, Some(tok), None).await;
+        assert_eq!(code, 200, "{bundle_val}");
+        assert_eq!(bundle_val["kind"], json!("ziyuan-material-bundle"));
+        assert_eq!(bundle_val["schema_version"], json!(1));
+        assert_eq!(bundle_val["material"]["terms"].as_array().unwrap().len(), 1);
+    }
+    let (_, bundle_val) = call(&base, &bundle_export_route, Some(TOKEN), None).await;
+    let preview_route = format!("/text/{}/materials/bundle/preview", p2.id);
+    let (code, v_preview) = call(
+        &base,
+        &preview_route,
+        Some(VIEWER),
+        Some(bundle_val.clone()),
+    )
+    .await;
+    assert_eq!(code, 200, "{v_preview}");
+    assert_eq!(v_preview["terms_added"], json!(1));
+    let fp = v_preview["fingerprint"].as_str().unwrap().to_owned();
+    let import_route = format!("/text/{}/materials/bundle/import?confirm={fp}", p2.id);
+    assert_eq!(
+        call(&base, &import_route, Some(VIEWER), Some(bundle_val.clone()))
+            .await
+            .0,
+        403
+    );
+    let (code, imported) = call(&base, &import_route, Some(TOKEN), Some(bundle_val)).await;
+    assert_eq!(code, 200, "{imported}");
+    assert_eq!(imported["preview"]["terms_added"], json!(1));
+    let p2_draft = ziyuan_app::translation::Translations::new(&root)
+        .material_draft(&p2.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p2_draft.material.terms.len(), 1);
+    assert_eq!(p2_draft.material.terms[0].source, "アルカディア");
 
     fs::remove_dir_all(root).unwrap();
 }

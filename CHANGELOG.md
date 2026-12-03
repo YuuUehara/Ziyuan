@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.48.0 — 2026-12-03
+
+- **翰林院译书深耕（原文专名点标速查、跨卷结构化资料包、通读就地记待查）与 Web 前端第一波瘦身（零新增事件与玉玺代码）**：
+  - **多卷长篇「结构化资料包」交换（`translation/materials/bundle.rs`）**：支持仅导出当前项目本地结构化资料草稿（人物、术语、称谓规则，绝不含译稿、上下文快照、凭据或朝廷事件簿），并在导入目标卷时提供只读预览与确认指纹校验（同源术语／同名人物去重合并译法与别名、自动重映射 `term_id`/`person_id` 与称谓规则引用、自动将目标卷不存在的章段范围／可用起点／原段词证重置为全书范围并显式告警），确认后仅合并入目标项目本地资料草稿（绝不自动批准生产上下文）。CLI 新增 `ziyuan text termbase export-bundle <项目ID> <文件.json>` 与 `import-bundle <项目ID> <文件.json> [--confirm <指纹>]`；Web 新增 `GET /api/text/{project}/materials/bundle`、`POST /api/text/{project}/materials/bundle/preview`（观政只读可用）与 `POST /api/text/{project}/materials/bundle/import`（观政返回 403）及「资料 → 交换备份」交互预览面板。
+  - **手工译稿左栏「原文专名点标与一键插词」（`/assets/glossary-inline.mjs`）**：[human-editor.mjs](crates/ziyuan-web/src/human-editor.mjs) 对左栏原文中命中本项目资料的术语与人物自动添加宋韵点标（严守宋韵五境语义色变量，ASCII 词整词边界匹配、多字词最长优先、纯 DOM API 防 XSS）；点击即可就地展开速查浮卡查看读音、备注与允许译法，写模式下支持一键插入右侧人工译文光标处并自动维持既有注音／着重／粗斜体标记偏移，观政只读模式仅展示只读药丸标签。
+  - **双语通读就地登记跨章待查（[continuity-reading.mjs](crates/ziyuan-web/src/continuity-reading.mjs)）**：通读状态栏同步汇报已准奏／待译段数汇总，每段新增「记为跨章待查」行内登记框（观政模式隐藏），通读发现前后矛盾时不必离开通读页即可关联当前块／段登记待查。
+  - **Web `index.html` 第一波模块化抽离**：从 [index.html](crates/ziyuan-web/src/index.html) 无损抽离武英殿作品关注模块 `/assets/subscriptions-panel.mjs`、御笔札记模块 `/assets/notes-panel.mjs`（升级为纯 DOM API 渲染）与翰林院导入导出模块 `/assets/text-import-export.mjs`（全仓前端单测增至 180 条，[index.html](crates/ziyuan-web/src/index.html) 缩减逾 550 行）。
+- 登记次版本 `1.48.0`（序号 86，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [体系结构](docs/architecture.md)、[翰林院译书指南](docs/novel-translation.md)、[稳定性约定](docs/stability.md)、[路线图](docs/roadmap.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.48.0 验收记录](docs/acceptance/1.48.0.md)。
+
 ## 1.47.1 — 2026-11-27
 
 - **同步写工具契约测试与都察院暂存回退验功失效判定（零新增事件与玉玺代码）**：

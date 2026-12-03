@@ -600,3 +600,91 @@ export function renderTermProposalsPanel({
   panel.append(ul);
   host.append(panel);
 }
+
+export function renderMaterialBundlePreviewPanel({
+  doc = globalThis.document,
+  host,
+  statusEl,
+  preview,
+  project,
+  viewer = false,
+  getCurrentProject = () => project,
+  onConfirm,
+  onCancel = () => {},
+}) {
+  if (!host) return;
+  host.replaceChildren();
+  if (!preview) return;
+
+  const panel = doc.createElement("div");
+  panel.className = "proposals-panel";
+
+  const head = doc.createElement("div");
+  head.className = "proposals-head";
+  const title = doc.createElement("strong");
+  title.textContent = `跨卷结构化资料包预览 · 来源「${preview.source_title || "未命名"}」（${preview.source_language || "—"}）`;
+  head.append(title);
+  panel.append(head);
+
+  const summary = doc.createElement("p");
+  summary.className = "hint";
+  summary.textContent =
+    `术语：共 ${Number(preview.incoming_terms || 0)} 条（新增 ${Number(preview.terms_added || 0)} · 合并 ${Number(preview.terms_merged || 0)} · 未变 ${Number(preview.terms_unchanged || 0)}）；` +
+    `人物：共 ${Number(preview.incoming_persons || 0)} 位（新增 ${Number(preview.persons_added || 0)} · 合并 ${Number(preview.persons_merged || 0)} · 未变 ${Number(preview.persons_unchanged || 0)}）。` +
+    " 合并仅写入本项目本地暂定草稿，绝不自动批准生产上下文。";
+  panel.append(summary);
+
+  const fpLine = doc.createElement("p");
+  fpLine.className = "hint";
+  fpLine.textContent = `确认指纹：${String(preview.fingerprint || "")}`;
+  panel.append(fpLine);
+
+  const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+  if (warnings.length) {
+    const ul = doc.createElement("ul");
+    ul.className = "text-problems";
+    for (const w of warnings) {
+      const li = doc.createElement("li");
+      li.textContent = String(w);
+      ul.append(li);
+    }
+    panel.append(ul);
+  }
+
+  const actions = doc.createElement("div");
+  actions.className = "actions";
+  if (!viewer && typeof onConfirm === "function") {
+    const okBtn = doc.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "small primary write";
+    okBtn.textContent = "确认合并入本地草稿";
+    okBtn.addEventListener("click", async () => {
+      if (project !== getCurrentProject()) {
+        if (statusEl) statusEl.textContent = "项目已切换，请重新预览资料包。";
+        return;
+      }
+      okBtn.disabled = true;
+      try {
+        await onConfirm(preview);
+        host.replaceChildren();
+      } catch (e) {
+        okBtn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = `导入失败：${formatMaterialAdvice(e?.body?.error || e?.message || e)}`;
+        }
+      }
+    });
+    actions.append(okBtn);
+  }
+  const closeBtn = doc.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "small";
+  closeBtn.textContent = viewer ? "关闭预览" : "取消";
+  closeBtn.addEventListener("click", () => {
+    host.replaceChildren();
+    onCancel();
+  });
+  actions.append(closeBtn);
+  panel.append(actions);
+  host.append(panel);
+}

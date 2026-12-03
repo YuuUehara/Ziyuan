@@ -1,4 +1,5 @@
 import { textLocation } from "./translation-workspace.mjs";
+import { renderSourceWithGlossary } from "./glossary-inline.mjs";
 import {
   KIND_LABELS, utf8Bytes, graphemes, validateMarks, spliceMarks, addMark,
   removeMark, runs, paragraphsToWire, paragraphsFromWire, u16ToUtf8,
@@ -388,14 +389,53 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
       if(req===entry.tmRequest && row.tmBox) { row.tmBox.hidden=true; row.tmBox.replaceChildren(); }
     }
   }
+  function insertAtCursor(entry, index, row, inserted) {
+    const d = entry.draft;
+    if (!d.editable || d.busy || d.composing || !row?.textarea) return false;
+    const text = String(inserted ?? "");
+    if (!text) return false;
+    const tx = row.textarea;
+    const val = String(tx.value ?? "");
+    const start = typeof tx.selectionStart === "number" ? tx.selectionStart : val.length;
+    const end = typeof tx.selectionEnd === "number" ? tx.selectionEnd : start;
+    const next = val.slice(0, start) + text + val.slice(end);
+    tx.value = next;
+    if (typeof tx.selectionStart === "number") {
+      tx.selectionStart = start + text.length;
+      tx.selectionEnd = start + text.length;
+    }
+    if (d.editText(index, next)) details(entry);
+    tx.focus?.();
+    return true;
+  }
+  function renderRowSource(entry, row, index, rawText) {
+    const entries = entry.glossaryEntries || [];
+    if (!entries.length || !row.source) {
+      if (row.source) row.source.textContent = rawText;
+      if (row.glossPopover) { row.glossPopover.hidden = true; row.glossPopover.replaceChildren(); }
+      return;
+    }
+    renderSourceWithGlossary({
+      doc: host.ownerDocument,
+      sourceEl: row.source,
+      popoverEl: row.glossPopover,
+      text: rawText,
+      entries,
+      viewer: () => !!entry.draft.viewer,
+      canInsert: () => !!entry.draft.editable,
+      onInsert: (target) => insertAtCursor(entry, index, row, target),
+    });
+  }
   function buildRows(entry) {
     entry.paras.replaceChildren(); entry.rows=[];
     for(const [i,p] of entry.draft.paragraphs.entries()) {
       const section=host.ownerDocument.createElement("section"); section.className="human-paragraph";
       section.dataset.humanPara=p.id;
-      section.innerHTML=`<h4 title="内部编号：${escape(p.id)}">${escape(textLocation(p.id))}</h4><div class="human-bilingual"><div class="human-source-col"><b>原文</b><p class="text-para">${escape(entry.draft.source.find(s=>s.id===p.id)?.text||"（原文已变，请核对段落）")}</p></div><div class="human-target-col"><label>人工译文<textarea aria-label="${escape(textLocation(p.id))} 人工译文"></textarea></label></div><div class="human-target-extras"><div class="actions human-mark-tools"></div><div class="human-tm-suggest" aria-label="译文记忆参考（只读）" hidden></div></div></div><p class="human-preview text-para" aria-label="标记预览"></p><div class="table-wrap"><table aria-label="标记结构表"></table></div>`;
+      const rawSource = entry.draft.source.find(s=>s.id===p.id)?.text||"（原文已变，请核对段落）";
+      section.innerHTML=`<h4 title="内部编号：${escape(p.id)}">${escape(textLocation(p.id))}</h4><div class="human-bilingual"><div class="human-source-col"><b>原文</b><p class="text-para">${escape(rawSource)}</p><div class="source-gloss-popover" aria-label="专名速查" hidden></div></div><div class="human-target-col"><label>人工译文<textarea aria-label="${escape(textLocation(p.id))} 人工译文"></textarea></label></div><div class="human-target-extras"><div class="actions human-mark-tools"></div><div class="human-tm-suggest" aria-label="译文记忆参考（只读）" hidden></div></div></div><p class="human-preview text-para" aria-label="标记预览"></p><div class="table-wrap"><table aria-label="标记结构表"></table></div>`;
       const textarea=section.querySelector("textarea"), tools=section.querySelector(".human-mark-tools");
       const tmBox=section.querySelector(".human-tm-suggest");
+      const glossPopover=section.querySelector(".source-gloss-popover");
       for(const [kind,label] of Object.entries(KIND_LABELS)) {
         const b=button(label,null,tools); b.dataset.mark=kind;
         b.addEventListener("click",()=>{
@@ -427,7 +467,8 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
         const b=event.target.closest("[data-remove]"); if(!b) return;
         entry.draft.remove(i,Number(b.dataset.remove)); details(entry);
       });
-      const row={id:p.id,section,textarea,tmBox,source:section.querySelector(".text-para"),preview:section.querySelector(".human-preview"),tableWrap:section.querySelector(".table-wrap"),table:section.querySelector("table")};
+      const row={id:p.id,section,textarea,tmBox,glossPopover,source:section.querySelector(".text-para"),preview:section.querySelector(".human-preview"),tableWrap:section.querySelector(".table-wrap"),table:section.querySelector("table")};
+      renderRowSource(entry,row,i,rawSource);
       textarea.addEventListener("focus",()=>{ requestTmSuggestions(entry,row); });
       entry.rows.push(row);
       entry.paras.append(section);
@@ -438,6 +479,7 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
     const root=host.ownerDocument.createElement("div");
     root.innerHTML=`<div class="human-stage-head"><h3>人工译稿 · ${escape(textLocation(context.block))}</h3><p class="hint">逐段在右侧填写译文，按 Ctrl+S 可保存草稿，点击「一键保存并准奏」或「一键保存并定稿」（Ctrl+Enter）可一次连贯完成保存、送审、准奏与定稿，无需逐步点击；选中右侧译文文字可在栏下加注音、着重或粗斜体。</p></div><p role="status" class="human-status"></p><p class="human-message hint" role="status"></p><div class="human-recovery actions" hidden></div><div class="human-conflict actions" hidden></div><div class="human-actions actions"></div><div class="human-paragraphs"></div>`;
     const entry={draft:d,root,rows:[],buttons:new Map(),request:0,tmRequest:0,tmActivePara:null,
+      glossaryEntries:Array.isArray(context.glossaryEntries)?context.glossaryEntries:[],
       status:root.querySelector(".human-status"),message:root.querySelector(".human-message"),
       recovery:root.querySelector(".human-recovery"),conflict:root.querySelector(".human-conflict"),paras:root.querySelector(".human-paragraphs")};
     button("恢复页面暂存（恢复后仍须保存）","restore",entry.recovery);
@@ -587,8 +629,10 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
     if(!entry) { entry=create(context); entries.set(key,entry); }
     entry.draft.viewer=!!isViewer();
     entry.draft.source=copy(context.source);
-    entry.rows.forEach(row=>{
-      row.source.textContent=context.source.find(p=>p.id===row.id)?.text || "（原文段落已变，请重新载入并核对）";
+    if(Array.isArray(context.glossaryEntries)) entry.glossaryEntries=context.glossaryEntries;
+    entry.rows.forEach((row,i)=>{
+      const rawText=context.source.find(p=>p.id===row.id)?.text || "（原文段落已变，请重新载入并核对）";
+      renderRowSource(entry,row,i,rawText);
     });
     // Retain the exact node (and textarea undo state) across polling and block navigation.
     if(active!==entry) { if(active) ++active.tmRequest; active=entry; stage.replaceChildren(entry.root); }

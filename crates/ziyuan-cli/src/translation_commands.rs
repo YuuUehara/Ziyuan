@@ -53,6 +53,10 @@ pub(crate) const TRANSLATION_HELP: &str = r#"译书（均支持 --json）：
                                                     远程嵌入时，建库发送已定稿原文，查询只发送这一次的查询文字
   ziyuan text termbase export-tbx <项目ID> <文件.tbx>
   ziyuan text termbase import-tbx <项目ID> <文件.tbx>
+  ziyuan text termbase export-bundle <项目ID> <文件.json>
+                                                    导出本地结构化资料包（人物、术语、称谓规则草稿，不含译稿与事件簿）
+  ziyuan text termbase import-bundle <项目ID> <文件.json> [--confirm <指纹>]
+                                                    跨卷资料包导入；省略 --confirm 仅只读预览与生成指纹，加 --confirm 合并入草稿
   ziyuan text comment list <项目ID> [块ID]
   ziyuan text comment add <项目ID> <块ID> <段ID|-> <内容>
   ziyuan text comment resolve|reopen <项目ID> <评论ID>
@@ -116,6 +120,8 @@ pub(crate) enum TranslationAction {
     TmSuggest(String, String, usize),
     TbxExport(String, PathBuf),
     TbxImport(String, PathBuf),
+    BundleExport(String, PathBuf),
+    BundleImport(String, PathBuf, Option<String>),
     CommentList(String, Option<String>),
     CommentAdd(String, String, String, String),
     CommentResolve(String, String, bool),
@@ -316,6 +322,17 @@ pub(crate) fn parse(args: &[String]) -> Result<TranslationAction, Box<dyn Error>
         }
         ["termbase", "import-tbx", p, f] if positional(p) && positional(f) => {
             TranslationAction::TbxImport((*p).into(), (*f).into())
+        }
+        ["termbase", "export-bundle", p, f] if positional(p) && positional(f) => {
+            TranslationAction::BundleExport((*p).into(), (*f).into())
+        }
+        ["termbase", "import-bundle", p, f] if positional(p) && positional(f) => {
+            TranslationAction::BundleImport((*p).into(), (*f).into(), None)
+        }
+        ["termbase", "import-bundle", p, f, "--confirm", fp]
+            if positional(p) && positional(f) && positional(fp) =>
+        {
+            TranslationAction::BundleImport((*p).into(), (*f).into(), Some((*fp).into()))
         }
         ["comment", "list", p] if positional(p) => {
             TranslationAction::CommentList((*p).into(), None)
@@ -689,6 +706,83 @@ pub(crate) fn run(action: TranslationAction, json: bool) -> Result<(), Box<dyn E
                     "已合并 TBX 到本地草稿（未批准）：修订 {}。",
                     receipt.revision
                 );
+            }
+            return Ok(());
+        }
+        TranslationAction::BundleExport(project, file) => {
+            let bundle = translations.export_material_bundle(&project)?;
+            let text = serde_json::to_string_pretty(&bundle)?;
+            std::fs::write(&file, text.as_bytes())?;
+            if json {
+                print_json(serde_json::json!({
+                    "project": project,
+                    "file": file,
+                    "bytes": text.len(),
+                    "terms": bundle.material.terms.len(),
+                    "persons": bundle.material.persons.len(),
+                }))?;
+            } else {
+                println!(
+                    "已导出跨卷结构化资料包：{}（术语 {} 条、人物 {} 位，{} 字节；不含译稿与事件簿）。",
+                    file.display(),
+                    bundle.material.terms.len(),
+                    bundle.material.persons.len(),
+                    text.len()
+                );
+            }
+            return Ok(());
+        }
+        TranslationAction::BundleImport(project, file, confirm) => {
+            let bytes = std::fs::read(&file)?;
+            match confirm {
+                None => {
+                    let preview = translations.preview_material_bundle(&project, &bytes)?;
+                    if json {
+                        print_json(serde_json::to_value(&preview)?)?;
+                    } else {
+                        println!(
+                            "资料包导入预览（来源：「{}」 {} → 目标项目 {}）：",
+                            preview.source_title, preview.source_language, preview.project
+                        );
+                        println!(
+                            "  术语：共 {} 条（新增 {} · 合并 {} · 未变 {}）",
+                            preview.incoming_terms,
+                            preview.terms_added,
+                            preview.terms_merged,
+                            preview.terms_unchanged
+                        );
+                        println!(
+                            "  人物：共 {} 位（新增 {} · 合并 {} · 未变 {}）",
+                            preview.incoming_persons,
+                            preview.persons_added,
+                            preview.persons_merged,
+                            preview.persons_unchanged
+                        );
+                        for w in &preview.warnings {
+                            println!("  提示：{w}");
+                        }
+                        println!("确认指纹：{}", preview.fingerprint);
+                        println!(
+                            "未写入任何文件；核对无误后加 --confirm {} 合并入本地草稿（不会自动批准上下文）。",
+                            preview.fingerprint
+                        );
+                    }
+                }
+                Some(fp) => {
+                    let imported = translations.import_material_bundle(&project, &bytes, &fp)?;
+                    if json {
+                        print_json(serde_json::to_value(&imported)?)?;
+                    } else {
+                        println!(
+                            "已将跨卷资料包合并入本地资料草稿（修订 {}，未批准生产上下文）：术语新增 {} 合并 {}，人物新增 {} 合并 {}。",
+                            imported.receipt.revision,
+                            imported.preview.terms_added,
+                            imported.preview.terms_merged,
+                            imported.preview.persons_added,
+                            imported.preview.persons_merged
+                        );
+                    }
+                }
             }
             return Ok(());
         }
