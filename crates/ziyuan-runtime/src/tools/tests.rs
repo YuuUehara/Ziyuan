@@ -479,6 +479,7 @@ fn seal_limits_tools_and_scope() {
         [
             "read_file",
             "read_files",
+            "read_symbol",
             "list_files",
             "file_outline",
             "vcs_status",

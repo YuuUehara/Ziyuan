@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.54.0 — 2026-12-14
+
+- **工部编程 Agent 实战效率与多厂商成本控制再进阶（零新增事件与玉玺代码）**：
+  - **受控单测过滤参数 `run_tests(filter)`（[exec.rs](crates/ziyuan-runtime/src/tools/exec.rs)）**：在既有的 `ZIYUAN_TEST_COMMAND` / `ZIYUAN_TEST_COMMANDS` 白名单预设之上，新增可选只读过滤词 `filter`（严禁 `-` 开头防选项注入、严禁 `..` 防路径穿越、严禁空白与一切 POSIX/Windows shell 元字符，仅允许 ASCII 字母数字与 `_`/`-`/`.`/`/`/`:`/`@`），仅当基命令为单条受支持的测试运行器（`cargo test`、`cargo nextest run`、`pytest`、`go test`、`node --test`、`jest`、`vitest`）且不含管道/串联元字符时才按运行器语义安全拼接，其余命令与组合脚本一律 fail-closed 拒绝。
+  - **按符号名直读定义体 `read_symbol`（随 `Capability::ReadFile` 授予，[read_symbol.rs](crates/ziyuan-runtime/src/tools/read_symbol.rs)）**：复用 `.ziyuan/index/symbols-v1.json` 增量符号表与起止行号，一步直读函数／结构体／枚举／trait／impl／类／接口等完整定义体及行号（支持 `path`、`kind`、`context_before`、`max_lines`、`line_numbers`，暂存改动优先于磁盘，同名超过 3 处时返回候选清单供缩小范围），减少 `find_symbols` + `read_file` 两轮往返。
+  - **工具循环同纪元只读去重与防空转提醒（[agent_loop.rs](crates/ziyuan-runtime/src/agent_loop.rs) + [compaction.rs](crates/ziyuan-runtime/src/agent_loop/compaction.rs)）**：按规范化参数键（递归按字段排序）跟踪同一暂存纪元内成功的只读工具调用（含并行只读批次内去重），若前次输出仍完整留在上下文中则跳过重复磁盘／检索 I/O 并返回精简的防空转提示指向前次 `call_id`；只要发生任意非只读调用（写／删／改名／回退／跑测／外部 MCP）或前次输出已被节略／折叠，缓存立即失效重读。同步更新 `output_retention_tier` 与 `summarize_tool_args` 覆盖 `read_symbol` 与 `run_tests(filter)`。
+  - **多厂商提示词缓存与思维链用量对齐（[ziyuan-llm](crates/ziyuan-llm/src/lib.rs)）**：`PromptCache` 新增 `openai` 选项（`ZIYUAN_LLM_PROMPT_CACHE=auto|anthropic|openai|off`）；`auto` 下仅对 OpenAI 官方主机（`api.openai.com`）自动注入确定性非机密 `prompt_cache_key`（`zy-pc-<24hex>`，覆盖 Chat Completions 与 Responses API，绝不向第三方兼容网关滥发、绝不含原文或密文），并扩展兼容 `input_tokens_details.cached_tokens` 与 `cache_creation_tokens`；`GeminiNative` 接入 `with_prompt_cache`，将思考模型 `thoughtsTokenCount` 准确并入输出用量并兼容 `cacheTokensDetails` 缓存命中回退解析。
+- 登记次版本 `1.54.0`（序号 93，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.54.0 验收记录](docs/acceptance/1.54.0.md)。
+
 ## 1.53.0 — 2026-12-14
 
 - **翰林院译书打磨（词级对照 Diff、跨块专名与中排空格 QA）、TUI 受控批量推演对齐与 Web 前端彻底瘦身（零新增事件与玉玺代码）**：

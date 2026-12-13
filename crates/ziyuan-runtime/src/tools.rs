@@ -27,6 +27,7 @@ mod glob;
 mod index;
 mod ranked;
 mod read;
+mod read_symbol;
 mod replace;
 mod staged;
 mod symbols;
@@ -41,6 +42,7 @@ use exec::RunTests;
 pub(crate) use exec::copy_project_tree;
 use ranked::RankCode;
 use read::{ListFiles, ReadFile, SearchCode};
+use read_symbol::ReadSymbol;
 use staged::{RevertStaged, StagedDiff};
 
 /// 单次 `read_file` 最多返回的字节数。
@@ -198,6 +200,7 @@ pub fn sealed_tools_with_presets(
             Capability::ReadFile => {
                 tools.push(Box::new(ReadFile(sandbox.clone())));
                 tools.push(Box::new(ReadFiles(sandbox.clone())));
+                tools.push(Box::new(ReadSymbol(sandbox.clone())));
                 tools.push(Box::new(ListFiles(sandbox.clone())));
                 tools.push(Box::new(FileOutline(sandbox.clone())));
                 tools.push(Box::new(vcs::VcsStatus(sandbox.clone())));

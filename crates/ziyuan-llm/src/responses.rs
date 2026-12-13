@@ -17,6 +17,7 @@ pub(crate) fn body(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
+    prompt_cache_key: Option<&str>,
 ) -> Result<Value, BoxError> {
     let mut instructions: Vec<&str> = Vec::new();
     let mut input: Vec<Value> = Vec::new();
@@ -57,6 +58,9 @@ pub(crate) fn body(
     });
     if !instructions.is_empty() {
         body["instructions"] = json!(instructions.join("\n\n"));
+    }
+    if let Some(key) = prompt_cache_key {
+        body["prompt_cache_key"] = json!(key);
     }
     if !tools.is_empty() {
         let functions = tools
@@ -190,7 +194,15 @@ pub(crate) fn read_events(
                     let cache_read = usage["input_tokens_details"]["cached_tokens"]
                         .as_u64()
                         .unwrap_or(0);
-                    hooks.model_usage(TokenUsage::with_cache(input, output, cache_read, 0));
+                    let cache_write = usage["input_tokens_details"]["cache_creation_tokens"]
+                        .as_u64()
+                        .unwrap_or(0);
+                    hooks.model_usage(TokenUsage::with_cache(
+                        input,
+                        output,
+                        cache_read,
+                        cache_write,
+                    ));
                 }
                 if calls.is_empty() {
                     return Ok(ModelTurn::Final(content));

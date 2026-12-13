@@ -1140,3 +1140,92 @@ fn heterogeneous_catalog_routes_openai_anthropic_and_gemini_and_fails_missing_ke
     );
     assert_eq!(price_for("gpt-5").unwrap().currency, "USD");
 }
+
+#[test]
+fn openai_prompt_cache_key_routing_and_stability() {
+    assert_eq!(PromptCache::parse("openai").unwrap(), PromptCache::OpenAi);
+    assert!(PromptCache::Auto.uses_openai_prompt_cache_key("https://api.openai.com/v1"));
+    assert!(!PromptCache::Auto.uses_openai_prompt_cache_key("https://api.deepseek.com/v1"));
+    assert!(!PromptCache::Auto.uses_openai_prompt_cache_key("http://127.0.0.1:8080/v1"));
+    assert!(PromptCache::OpenAi.uses_openai_prompt_cache_key("http://127.0.0.1:8080/v1"));
+    assert!(!PromptCache::Off.uses_openai_prompt_cache_key("https://api.openai.com/v1"));
+
+    let msgs1 = [
+        Message::System("你是紫垣工部官员".into()),
+        Message::User("第一轮请求".into()),
+    ];
+    let msgs2 = [
+        Message::System("你是紫垣工部官员".into()),
+        Message::User("第二轮不同正文".into()),
+    ];
+    let k1 = crate::derive_prompt_cache_key("gpt-5", &msgs1, &[]).unwrap();
+    let k2 = crate::derive_prompt_cache_key("gpt-5", &msgs2, &[]).unwrap();
+    assert_eq!(k1, k2, "同模型与系统提示的多轮调用应生成同一前缀缓存键");
+    assert!(k1.starts_with("zy-pc-") && k1.len() == 30, "{k1}");
+    assert!(!k1.contains("紫垣"), "缓存键绝不可含明文提示词");
+    assert!(
+        crate::derive_prompt_cache_key("gpt-5", &[Message::User("无系统提示".into())], &[])
+            .is_none()
+    );
+
+    let (base, seen) = mock_http(vec![(
+        200,
+        "application/json",
+        "",
+        r#"{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":200,"completion_tokens":30,"input_tokens_details":{"cached_tokens":120}}}"#
+            .into(),
+    )]);
+    let provider = OpenAiCompatible::new(base, Some("k".into()), "gpt-5")
+        .with_retry(Retry {
+            attempts: 0,
+            ..Retry::default()
+        })
+        .with_prompt_cache(PromptCache::OpenAi);
+    let rec = Recorder::default();
+    let _ = expect_final(provider.next_turn(&msgs1, &[], &rec).unwrap());
+    let recorded = seen.lock().unwrap();
+    let (req_json, _) = &recorded[0];
+    assert_eq!(req_json["prompt_cache_key"], json!(k1));
+    assert_eq!(
+        *rec.usage.borrow(),
+        [TokenUsage::with_cache(200, 30, 120, 0)]
+    );
+}
+
+#[test]
+fn gemini_usage_accounts_for_thoughts_tokens_and_cache_tokens_details() {
+    let body = serde_json::json!({
+        "candidates": [{
+            "content": { "parts": [{ "thought": true, "text": "思考中" }, { "text": "回奏完毕" }] }
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 500,
+            "candidatesTokenCount": 40,
+            "thoughtsTokenCount": 60,
+            "cacheTokensDetails": [
+                { "modality": "TEXT", "tokenCount": 320 }
+            ]
+        }
+    })
+    .to_string();
+    let (base, _seen) = mock_http(vec![(200, "application/json", "", body)]);
+    let provider = GeminiNative::new(base, Some("gkey".into()), "gemini-2.5-pro")
+        .with_retry(Retry {
+            attempts: 0,
+            ..Retry::default()
+        })
+        .with_prompt_cache(PromptCache::Auto);
+    assert_eq!(provider.prompt_cache(), PromptCache::Auto);
+    let rec = Recorder::default();
+    let ans = expect_final(
+        provider
+            .next_turn(&[Message::User("检查".into())], &[], &rec)
+            .unwrap(),
+    );
+    assert_eq!(ans, "回奏完毕");
+    assert_eq!(
+        *rec.usage.borrow(),
+        [TokenUsage::with_cache(500, 100, 320, 0)],
+        "输出用量应包含 candidatesTokenCount + thoughtsTokenCount 且兼容 cacheTokensDetails"
+    );
+}

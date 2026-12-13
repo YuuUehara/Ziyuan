@@ -330,6 +330,7 @@ fn assert_writer_tools(request: &Value) {
             "list_files",
             "read_file",
             "read_files",
+            "read_symbol",
             "rename_file",
             "replace_text",
             "revert_staged",

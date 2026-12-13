@@ -11,7 +11,7 @@ use ziyuan_runtime::{BoxError, ExecutionHooks, guard};
 
 use crate::{
     Auth, Catalog, DEFAULT_BASE_URL, Failure, MAX_TOKENS_CAP, PromptCache, ProviderKind,
-    REQUEST_TIMEOUT, Retry, chatgpt, responses,
+    REQUEST_TIMEOUT, Retry, chatgpt, derive_prompt_cache_key, is_openai_official_host, responses,
 };
 
 pub struct OpenAiCompatible {
@@ -182,6 +182,13 @@ impl ModelProvider for OpenAiCompatible {
                 if let Some(encoded_tools) = encoded_tools {
                     body["tools"] = encoded_tools;
                 }
+                if self
+                    .prompt_cache
+                    .uses_openai_prompt_cache_key(&self.base_url)
+                    && let Some(cache_key) = derive_prompt_cache_key(&self.model, messages, tools)
+                {
+                    body["prompt_cache_key"] = json!(cache_key);
+                }
                 // 度支将尽：输出至多用完余额。
                 if let Some(room) = hooks.max_output().filter(|&room| room < MAX_TOKENS_CAP) {
                     body[output_cap_field(&self.base_url)] = json!(room.max(1));
@@ -189,7 +196,14 @@ impl ModelProvider for OpenAiCompatible {
                 body
             }
             // 订阅额度不收输出上限：度支只能在调用前核算（agent_loop 的余量检查）与事后记账。
-            Auth::Plan(_) => responses::body(&self.model, messages, tools)?,
+            Auth::Plan(_) => {
+                let cache_key = self
+                    .prompt_cache
+                    .uses_openai_prompt_cache_key(&self.base_url)
+                    .then(|| derive_prompt_cache_key(&self.model, messages, tools))
+                    .flatten();
+                responses::body(&self.model, messages, tools, cache_key.as_deref())?
+            }
         }
         .to_string();
         let trace = format!("zy-{}", &guard::nonce()[..12]);
@@ -553,12 +567,14 @@ pub(crate) fn report_usage(value: &Value, hooks: &dyn ExecutionHooks) {
     let usage = &value["usage"];
     let cache_read = usage["prompt_tokens_details"]["cached_tokens"]
         .as_u64()
+        .or_else(|| usage["input_tokens_details"]["cached_tokens"].as_u64())
         .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
         .or_else(|| usage["cache_read_input_tokens"].as_u64())
         .unwrap_or(0);
     let cache_write = usage["cache_creation_input_tokens"]
         .as_u64()
         .or_else(|| usage["prompt_tokens_details"]["cache_write_tokens"].as_u64())
+        .or_else(|| usage["prompt_tokens_details"]["cache_creation_tokens"].as_u64())
         .unwrap_or(0);
 
     let (input, output) = match (
@@ -624,13 +640,7 @@ pub(crate) fn decode_turn(response: &Value) -> Result<ModelTurn, BoxError> {
 /// 输出上限的参数名：OpenAI 已弃用 `max_tokens`（推理模型直接拒绝），改用
 /// `max_completion_tokens`；DeepSeek、Ollama 等仍只认 `max_tokens`。按服务地址的主机名区分。
 pub(crate) fn output_cap_field(base_url: &str) -> &'static str {
-    let host = base_url
-        .split_once("://")
-        .map_or(base_url, |(_, rest)| rest)
-        .split(['/', ':'])
-        .next()
-        .unwrap_or_default();
-    if host == "api.openai.com" {
+    if is_openai_official_host(base_url) {
         "max_completion_tokens"
     } else {
         "max_tokens"

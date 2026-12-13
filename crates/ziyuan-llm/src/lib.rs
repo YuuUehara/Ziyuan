@@ -58,16 +58,18 @@ impl Retry {
 /// 提示词缓存（Prompt Caching）控制策略。
 ///
 /// - [`PromptCache::Auto`]（默认）：对 Claude 模型或 Anthropic 端点自动附加
-///   `cache_control: {"type": "ephemeral"}`（覆盖 system prompt、工具定义末尾与历史断点）；
-///   对 OpenAI / DeepSeek 等原生自动前缀缓存后端保持原始消息格式不破坏兼容性。
+///   `cache_control: {"type": "ephemeral"}`；对 OpenAI 官方端点（`api.openai.com`）自动附加确定性非机密
+///   `prompt_cache_key` 以提升前缀缓存路由命中率；对其他第三方兼容网关保持原始请求体不破坏兼容性。
 /// - [`PromptCache::Anthropic`]：强制附加 Anthropic 风格 `cache_control` 断点
 ///   （适用于自定义模型名经网关转发至 Claude 的场景）。
-/// - [`PromptCache::Off`]：不附加 `cache_control` 字段（仍照常统计响应中的缓存命中用量）。
+/// - [`PromptCache::OpenAi`]：强制附加 OpenAI 风格 `prompt_cache_key`（适用于自建网关或代理转发 OpenAI 的场景）。
+/// - [`PromptCache::Off`]：不附加任何显式缓存请求字段（仍照常统计响应中的缓存命中用量）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PromptCache {
     #[default]
     Auto,
     Anthropic,
+    OpenAi,
     Off,
 }
 
@@ -76,9 +78,10 @@ impl PromptCache {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "auto" => Ok(Self::Auto),
             "anthropic" | "on" | "1" | "true" => Ok(Self::Anthropic),
+            "openai" => Ok(Self::OpenAi),
             "off" | "0" | "false" => Ok(Self::Off),
             other => Err(format!(
-                "ZIYUAN_LLM_PROMPT_CACHE 只能是 auto、anthropic/on 或 off，而不是 {other}"
+                "ZIYUAN_LLM_PROMPT_CACHE 只能是 auto、anthropic/on、openai 或 off，而不是 {other}"
             )
             .into()),
         }
@@ -93,7 +96,7 @@ impl PromptCache {
 
     pub(crate) fn uses_anthropic_cache_control(self, base_url: &str, model: &str) -> bool {
         match self {
-            Self::Off => false,
+            Self::Off | Self::OpenAi => false,
             Self::Anthropic => true,
             Self::Auto => {
                 model.to_ascii_lowercase().contains("claude")
@@ -101,6 +104,62 @@ impl PromptCache {
             }
         }
     }
+
+    pub(crate) fn uses_openai_prompt_cache_key(self, base_url: &str) -> bool {
+        match self {
+            Self::Off | Self::Anthropic => false,
+            Self::OpenAi => true,
+            Self::Auto => is_openai_official_host(base_url),
+        }
+    }
+}
+
+pub(crate) fn is_openai_official_host(base_url: &str) -> bool {
+    let host = base_url
+        .split_once("://")
+        .map_or(base_url, |(_, rest)| rest)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default();
+    host.eq_ignore_ascii_case("api.openai.com")
+}
+
+/// 为 OpenAI `prompt_cache_key` 派生稳定且不含原文/密文的哈希键（`zy-pc-<24hex>`）。
+/// 仅依赖模型名、系统提示词与工具 schema，同一任务多轮调用保持一致以稳定命中前缀缓存分片。
+pub(crate) fn derive_prompt_cache_key(
+    model: &str,
+    messages: &[Message],
+    tools: &[ToolSpec],
+) -> Option<String> {
+    let has_system = messages
+        .iter()
+        .any(|m| matches!(m, Message::System(s) if !s.is_empty()));
+    if !has_system && tools.is_empty() {
+        return None;
+    }
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(b"ziyuan-prompt-cache-v1\0");
+    ctx.update(model.as_bytes());
+    ctx.update(b"\0");
+    for msg in messages {
+        if let Message::System(text) = msg {
+            ctx.update(text.as_bytes());
+            ctx.update(b"\0");
+        }
+    }
+    for tool in tools {
+        ctx.update(tool.name.as_bytes());
+        ctx.update(b":");
+        ctx.update(tool.input_schema_json.as_bytes());
+        ctx.update(b"\0");
+    }
+    let digest = ctx.finish();
+    let mut hex = String::with_capacity(24);
+    for byte in &digest.as_ref()[..12] {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Some(format!("zy-pc-{hex}"))
 }
 
 /// 凭据：API Key（走 Chat Completions），或 ChatGPT 订阅（走 Responses API）。
@@ -193,7 +252,8 @@ impl Catalog {
             ProviderKind::Gemini => Box::new(
                 GeminiNative::new(profile.base_url.clone(), api_key, profile.model.clone())
                     .with_display_name(profile.name.clone())
-                    .with_retry(self.retry),
+                    .with_retry(self.retry)
+                    .with_prompt_cache(prompt_cache),
             ),
             ProviderKind::ChatGpt => match chatgpt::Account::from_env() {
                 Ok(account) => match account.load() {
@@ -247,7 +307,9 @@ impl Catalog {
                     .with_prompt_cache(self.prompt_cache),
             ),
             ProviderKind::Gemini => Box::new(
-                GeminiNative::new(self.base_url.clone(), key, model).with_retry(self.retry),
+                GeminiNative::new(self.base_url.clone(), key, model)
+                    .with_retry(self.retry)
+                    .with_prompt_cache(self.prompt_cache),
             ),
         }
     }

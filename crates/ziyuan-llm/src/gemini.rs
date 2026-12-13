@@ -4,7 +4,7 @@
 //! 支持 SSE 流式输出、`functionCall`／`functionResponse` 工具调用、思维链标记（`thought: true`）
 //! 及 `usageMetadata.cachedContentTokenCount` 缓存命中统计。
 
-use crate::{Failure, MAX_TOKENS_CAP, REQUEST_TIMEOUT, Retry};
+use crate::{Failure, MAX_TOKENS_CAP, PromptCache, REQUEST_TIMEOUT, Retry};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -22,6 +22,7 @@ pub struct GeminiNative {
     display_name: Option<String>,
     agent: ureq::Agent,
     retry: Retry,
+    prompt_cache: PromptCache,
 }
 
 impl GeminiNative {
@@ -42,6 +43,7 @@ impl GeminiNative {
             display_name: None,
             agent,
             retry: Retry::default(),
+            prompt_cache: PromptCache::Auto,
         }
     }
 
@@ -53,6 +55,15 @@ impl GeminiNative {
     pub fn with_retry(mut self, retry: Retry) -> Self {
         self.retry = retry;
         self
+    }
+
+    pub fn with_prompt_cache(mut self, prompt_cache: PromptCache) -> Self {
+        self.prompt_cache = prompt_cache;
+        self
+    }
+
+    pub fn prompt_cache(&self) -> PromptCache {
+        self.prompt_cache
     }
 
     pub fn model(&self) -> &str {
@@ -353,12 +364,25 @@ fn decode_gemini_chunks(
         }
         if let Some(meta) = chunk.get("usageMetadata") {
             let input = meta["promptTokenCount"].as_u64();
-            let output = meta["candidatesTokenCount"].as_u64().or_else(|| {
-                let total = meta["totalTokenCount"].as_u64()?;
-                let prompt = input?;
-                Some(total.saturating_sub(prompt))
+            let thoughts = meta["thoughtsTokenCount"].as_u64().unwrap_or(0);
+            let output = meta["candidatesTokenCount"]
+                .as_u64()
+                .map(|c| c.saturating_add(thoughts))
+                .or_else(|| {
+                    let total = meta["totalTokenCount"].as_u64()?;
+                    let prompt = input?;
+                    Some(total.saturating_sub(prompt))
+                });
+            let cache_read = meta["cachedContentTokenCount"].as_u64().unwrap_or_else(|| {
+                meta["cacheTokensDetails"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item["tokenCount"].as_u64())
+                            .sum()
+                    })
+                    .unwrap_or(0)
             });
-            let cache_read = meta["cachedContentTokenCount"].as_u64().unwrap_or(0);
             if let (Some(input), Some(output)) = (input, output) {
                 last_usage = Some(TokenUsage::with_cache(input, output, cache_read, 0));
             }

@@ -112,7 +112,7 @@ fn output_retention_tier(tool_name: &str, inner: &str) -> u8 {
         return 2;
     }
     match tool_name {
-        "read_file" | "read_files" | "list_files" | "vcs_log" | "vcs_blame" => 0,
+        "read_file" | "read_files" | "read_symbol" | "list_files" | "vcs_log" | "vcs_blame" => 0,
         "run_tests" | "staged_diff" | "write_file" | "replace_text" | "delete_file"
         | "rename_file" | "revert_staged" => 2,
         _ => 1,
@@ -386,7 +386,7 @@ pub(super) fn build_turn_digest(
                 }
             }
             "search_code" | "rank_code" | "find_symbols" | "find_references" | "symbol_impact"
-            | "search_records" => {
+            | "read_symbol" | "search_records" => {
                 let q = args["query"]
                     .as_str()
                     .or_else(|| args["name"].as_str())

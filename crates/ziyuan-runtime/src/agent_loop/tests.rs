@@ -1312,3 +1312,140 @@ fn priority_abridge_trims_bulk_reads_before_test_failures_and_diffs() {
         "大段 read_file 应优先被节略：{read_out}"
     );
 }
+
+#[test]
+fn readonly_epoch_dedup_skips_identical_rereads_and_invalidates_after_write() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingRead(Arc<AtomicUsize>);
+    impl Tool for CountingRead {
+        fn is_read_only(&self) -> bool {
+            true
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "read_symbol".into(),
+                description: "read symbol".into(),
+                input_schema_json: r#"{"type":"object","properties":{"symbol":{"type":"string"},"path":{"type":"string"}},"required":["symbol"]}"#.into(),
+            }
+        }
+        fn execute(&self, args_json: &str) -> Result<String, BoxError> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(format!("BODY#{n}({args_json})"))
+        }
+    }
+
+    struct WriteStub;
+    impl Tool for WriteStub {
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "replace_text".into(),
+                description: "write".into(),
+                input_schema_json: r#"{"type":"object","properties":{"path":{"type":"string"}}}"#
+                    .into(),
+            }
+        }
+        fn execute(&self, _args_json: &str) -> Result<String, BoxError> {
+            Ok("ok".into())
+        }
+    }
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let model = Script::new(vec![
+        ModelTurn::Calls {
+            calls: vec![ToolRequest {
+                id: "r1".into(),
+                name: "read_symbol".into(),
+                args_json: r#"{"symbol":"apply","path":"src/lib.rs"}"#.into(),
+            }],
+            text: String::new(),
+            reasoning: String::new(),
+        },
+        // 相同语义参数（键顺序故意调换），期间无写入 -> 应命中只读缓存，不重复执行工具。
+        ModelTurn::Calls {
+            calls: vec![ToolRequest {
+                id: "r2".into(),
+                name: "read_symbol".into(),
+                args_json: r#"{"path":"src/lib.rs","symbol":"apply"}"#.into(),
+            }],
+            text: String::new(),
+            reasoning: String::new(),
+        },
+        // 发生一次写操作 -> 立即令只读缓存失效。
+        ModelTurn::Calls {
+            calls: vec![ToolRequest {
+                id: "w1".into(),
+                name: "replace_text".into(),
+                args_json: r#"{"path":"src/lib.rs"}"#.into(),
+            }],
+            text: String::new(),
+            reasoning: String::new(),
+        },
+        // 写后再次读取相同符号 -> 必须真正重新执行（第 2 次执行）。
+        ModelTurn::Calls {
+            calls: vec![ToolRequest {
+                id: "r3".into(),
+                name: "read_symbol".into(),
+                args_json: r#"{"symbol":"apply","path":"src/lib.rs"}"#.into(),
+            }],
+            text: String::new(),
+            reasoning: String::new(),
+        },
+        ModelTurn::Final("完成".into()),
+    ]);
+    let tools: Vec<Box<dyn Tool>> =
+        vec![Box::new(CountingRead(count.clone())), Box::new(WriteStub)];
+    let ans = run(
+        &model,
+        &tools,
+        vec![Message::System("s".into()), Message::User("u".into())],
+        10,
+        "n",
+        &(),
+    )
+    .unwrap();
+    assert_eq!(ans, "完成");
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        2,
+        "r2 应命中只读去重缓存，仅 r1 与写后 r3 实际执行"
+    );
+    let seen = model.seen.lock().unwrap();
+    let final_msgs = &seen.last().unwrap().1;
+    let r2_out = final_msgs
+        .iter()
+        .find_map(|m| match m {
+            Message::ToolOutput { call_id, output } if call_id == "r2" => Some(output),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        r2_out.contains("只读缓存命中") && r2_out.contains("r1"),
+        "{r2_out}"
+    );
+    let r3_out = final_msgs
+        .iter()
+        .find_map(|m| match m {
+            Message::ToolOutput { call_id, output } if call_id == "r3" => Some(output),
+            _ => None,
+        })
+        .unwrap();
+    assert!(r3_out.contains("BODY#2"), "{r3_out}");
+
+    // 顺带校验新工具参数摘要格式。
+    assert_eq!(
+        summarize_tool_args(
+            "read_symbol",
+            r#"{"symbol":"Court::apply","path":"src/lib.rs"}"#
+        ),
+        "Court::apply @ src/lib.rs"
+    );
+    assert_eq!(
+        summarize_tool_args("run_tests", r#"{"preset":"unit","filter":"qa::smoke"}"#),
+        "unit (qa::smoke)"
+    );
+    assert_eq!(
+        summarize_tool_args("run_tests", r#"{"filter":"test_auth"}"#),
+        "filter:test_auth"
+    );
+}

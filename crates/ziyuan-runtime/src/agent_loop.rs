@@ -2,6 +2,7 @@
 use crate::{BoxError, ExecutionHooks, guard};
 use serde_json::Value;
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Instant;
@@ -392,6 +393,9 @@ pub fn run_with_context(
             .iter()
             .any(|m| matches!(m, Message::ToolOutput { .. }));
     let mut successful_reads = Vec::new();
+    // 同一暂存纪元内的只读工具成功调用去重表：`(工具名, 规范化参数JSON) -> 最近一次完整输出的 call_id`。
+    // 只要发生任何非只读工具调用（写/删/改名/回退/跑测/外藩），立即整表清空失效。
+    let mut readonly_epoch_cache: HashMap<(String, String), String> = HashMap::new();
     for step_idx in 0..max_steps {
         let step = step_idx + 1;
         abridge(&mut messages, &specs, context_tokens, nonce);
@@ -461,44 +465,78 @@ pub fn run_with_context(
                                 }
                                 let chunk_end = (chunk_start + MAX_PARALLEL_READS).min(end);
                                 let chunk = &resolved[chunk_start..chunk_end];
+                                // 先同步检查每一条调用的只读缓存与本批次内重复项，未命中者再并发执行。
+                                let mut planned: Vec<Option<String>> =
+                                    Vec::with_capacity(chunk.len());
+                                let mut batch_seen: HashMap<(String, String), String> =
+                                    HashMap::new();
                                 for (_, call) in chunk {
                                     let summary = summarize_tool_args(&call.name, &call.args_json);
                                     hooks.tool_started(step, &call.name, &summary);
+                                    let key =
+                                        (call.name.clone(), canonical_args_key(&call.args_json));
+                                    let cached_id = readonly_epoch_cache
+                                        .get(&key)
+                                        .filter(|prev_id| {
+                                            has_unabridged_output(&messages, prev_id, nonce)
+                                        })
+                                        .cloned()
+                                        .or_else(|| batch_seen.get(&key).cloned());
+                                    if cached_id.is_none() {
+                                        batch_seen.insert(key, call.id.clone());
+                                    }
+                                    planned.push(cached_id);
                                 }
-                                let results: Vec<(Result<String, BoxError>, std::time::Duration)> =
-                                    std::thread::scope(|scope| {
-                                        let handles: Vec<_> = chunk
-                                            .iter()
-                                            .map(|(tool, call)| {
-                                                let tool = *tool;
-                                                let cancel = cancel_flag.as_deref();
-                                                scope.spawn(move || {
-                                                    let started = Instant::now();
-                                                    let res =
-                                                        check_args(&tool.spec(), &call.args_json)
-                                                            .and_then(|()| {
-                                                                tool.execute_with_cancel(
-                                                                    &call.args_json,
-                                                                    cancel,
-                                                                )
-                                                            });
-                                                    (res, started.elapsed())
-                                                })
-                                            })
-                                            .collect();
-                                        handles
-                                            .into_iter()
-                                            .map(|h| {
-                                                h.join().unwrap_or_else(|_| {
-                                                    (
-                                                        Err("工具执行异常终止".into()),
+                                let results: Vec<(
+                                    Result<String, BoxError>,
+                                    std::time::Duration,
+                                    bool,
+                                )> = std::thread::scope(|scope| {
+                                    let handles: Vec<_> = chunk
+                                        .iter()
+                                        .zip(&planned)
+                                        .map(|((tool, call), cached_id)| {
+                                            let tool = *tool;
+                                            let cancel = cancel_flag.as_deref();
+                                            let cached_id = cached_id.clone();
+                                            scope.spawn(move || {
+                                                if let Some(prev_id) = cached_id {
+                                                    return (
+                                                        Ok(readonly_dedup_note(
+                                                            &call.name, &prev_id,
+                                                        )),
                                                         std::time::Duration::ZERO,
-                                                    )
-                                                })
+                                                        true,
+                                                    );
+                                                }
+                                                let started = Instant::now();
+                                                let res = check_args(&tool.spec(), &call.args_json)
+                                                    .and_then(|()| {
+                                                        tool.execute_with_cancel(
+                                                            &call.args_json,
+                                                            cancel,
+                                                        )
+                                                    });
+                                                (res, started.elapsed(), false)
                                             })
-                                            .collect()
-                                    });
-                                for ((_, call), (result, elapsed)) in chunk.iter().zip(results) {
+                                        })
+                                        .collect();
+                                    handles
+                                        .into_iter()
+                                        .map(|h| {
+                                            h.join().unwrap_or_else(|_| {
+                                                (
+                                                    Err("工具执行异常终止".into()),
+                                                    std::time::Duration::ZERO,
+                                                    false,
+                                                )
+                                            })
+                                        })
+                                        .collect()
+                                });
+                                for ((_, call), (result, elapsed, from_cache)) in
+                                    chunk.iter().zip(results)
+                                {
                                     let duration_ms =
                                         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                                     hooks.tool_finished(
@@ -507,6 +545,13 @@ pub fn run_with_context(
                                         result.is_ok(),
                                         duration_ms,
                                     );
+                                    if !from_cache && result.is_ok() {
+                                        let key = (
+                                            call.name.clone(),
+                                            canonical_args_key(&call.args_json),
+                                        );
+                                        readonly_epoch_cache.insert(key, call.id.clone());
+                                    }
                                     record_tool_result(
                                         call,
                                         result,
@@ -525,13 +570,36 @@ pub fn run_with_context(
                     let (tool, call) = &resolved[idx];
                     let summary = summarize_tool_args(&call.name, &call.args_json);
                     hooks.tool_started(step, &call.name, &summary);
-                    let started = Instant::now();
-                    let result = check_args(&tool.spec(), &call.args_json).and_then(|()| {
-                        tool.execute_with_cancel(&call.args_json, cancel_flag.as_deref())
-                    });
-                    let duration_ms =
-                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let read_only = tool.is_read_only();
+                    let cache_key =
+                        read_only.then(|| (call.name.clone(), canonical_args_key(&call.args_json)));
+                    let cached_prev = cache_key
+                        .as_ref()
+                        .and_then(|k| readonly_epoch_cache.get(k))
+                        .filter(|prev_id| has_unabridged_output(&messages, prev_id, nonce))
+                        .cloned();
+                    let (result, duration_ms, from_cache) = if let Some(prev_id) = cached_prev {
+                        (Ok(readonly_dedup_note(&call.name, &prev_id)), 0, true)
+                    } else {
+                        let started = Instant::now();
+                        let res = check_args(&tool.spec(), &call.args_json).and_then(|()| {
+                            tool.execute_with_cancel(&call.args_json, cancel_flag.as_deref())
+                        });
+                        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        (res, ms, false)
+                    };
                     hooks.tool_finished(step, &call.name, result.is_ok(), duration_ms);
+                    if read_only {
+                        if !from_cache
+                            && result.is_ok()
+                            && let Some(key) = cache_key
+                        {
+                            readonly_epoch_cache.insert(key, call.id.clone());
+                        }
+                    } else {
+                        // 任意非只读调用（写文件、删除、改名、回退暂存、跑测试、外部 MCP）立即令只读缓存失效。
+                        readonly_epoch_cache.clear();
+                    }
                     record_tool_result(
                         call,
                         result,
@@ -585,6 +653,22 @@ pub(crate) fn summarize_tool_args(tool: &str, args_json: &str) -> String {
     };
     let raw = if let (Some(from), Some(to)) = (get_str("from"), get_str("to")) {
         format!("{from} → {to}")
+    } else if tool == "read_symbol"
+        && let Some(symbol) = get_str("symbol")
+    {
+        if let Some(path) = get_str("path") {
+            format!("{symbol} @ {path}")
+        } else {
+            symbol.to_owned()
+        }
+    } else if tool == "run_tests" {
+        match (get_str("preset"), get_str("filter"), get_str("command")) {
+            (Some(p), Some(f), _) => format!("{p} ({f})"),
+            (Some(p), None, _) => p.to_owned(),
+            (None, Some(f), _) => format!("filter:{f}"),
+            (None, None, Some(c)) => c.to_owned(),
+            _ => return String::new(),
+        }
     } else if let Some(pattern) = get_str("pattern") {
         if let Some(path) = get_str("path") {
             format!("{pattern} @ {path}")
@@ -687,6 +771,43 @@ fn record_tool_result(
         call_id: call.id.clone(),
         output: guard::fence(&output, nonce),
     });
+}
+
+/// 规范化工具参数 JSON（递归按对象键排序），使键序不同但语义等价的只读调用命中去重缓存。
+fn canonical_args_key(args_json: &str) -> String {
+    fn normalize(value: Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let sorted: BTreeMap<String, Value> =
+                    map.into_iter().map(|(k, v)| (k, normalize(v))).collect();
+                Value::Object(sorted.into_iter().collect())
+            }
+            Value::Array(arr) => Value::Array(arr.into_iter().map(normalize).collect()),
+            other => other,
+        }
+    }
+    let trimmed = args_json.trim();
+    let src = if trimmed.is_empty() { "{}" } else { trimmed };
+    match serde_json::from_str::<Value>(src) {
+        Ok(v) => normalize(v).to_string(),
+        Err(_) => src.to_owned(),
+    }
+}
+
+/// 确认指定 `call_id` 的工具输出仍完整留在当前对话历史中且未被 `abridge` 节略。
+fn has_unabridged_output(messages: &[Message], prev_call_id: &str, nonce: &str) -> bool {
+    messages.iter().any(|m| match m {
+        Message::ToolOutput { call_id, output } if call_id == prev_call_id => {
+            !guard::unfence(output, nonce).contains("〔节略")
+        }
+        _ => false,
+    })
+}
+
+fn readonly_dedup_note(tool_name: &str, prev_call_id: &str) -> String {
+    format!(
+        "〔只读缓存命中：自上次调用 {prev_call_id}（{tool_name}）以来工作区与暂存区均无改动，相同参数结果未变；完整输出仍保留在 {prev_call_id}，请勿重复空转读取，直接推进下一步分析或修改。〕"
+    )
 }
 
 /// 参数须是合法 JSON，并合乎工具声明的 schema。
