@@ -713,6 +713,8 @@ impl App {
                 block: self.current_human_block().unwrap_or_default(),
             }),
             KeyCode::Char('p') => self.apply_human(),
+            KeyCode::Char('g') => self.open_human_glossary(),
+            KeyCode::Char('Q') => self.open_human_qa_jump(),
             KeyCode::Char('r') => self.reload_human(),
             _ => {}
         }

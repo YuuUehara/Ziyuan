@@ -1606,3 +1606,105 @@ fn doctor_modal_m_opens_refreshes_and_closes_cleanly() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn human_tab_glossary_lookup_g_and_book_qa_jump_q_work_end_to_end() {
+    let (mut app, _rx, root) = temp_app("human_glossary_qa_jump");
+    let tp = ziyuan_app::text_project::TextProjects::new(&root);
+    let meta = tp
+        .create(ziyuan_app::text_project::NewProject {
+            title: "译稿速查与跳转".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: ziyuan_app::text_project::Provenance {
+                source: "local".into(),
+                rights: "owned".into(),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let ch1 = root.join("ch1.txt");
+    let ch2 = root.join("ch2.txt");
+    std::fs::write(&ch1, "アルカディアの夜。\n\n静かな風。").unwrap();
+    std::fs::write(&ch2, "二日目の朝。\n\n旅人...出発。").unwrap();
+    let proj = tp.import(&meta.id, &[ch1, ch2]).unwrap();
+    let b1 = &proj.chapters[0].blocks[0];
+    let b2 = &proj.chapters[1].blocks[0];
+
+    let translations = ziyuan_app::translation::Translations::new(&root);
+    translations
+        .quick_add_material(
+            &meta.id,
+            &ziyuan_app::translation::QuickMaterialInput::Term {
+                source: "アルカディア".into(),
+                target: "阿卡迪亚".into(),
+                category: Some("place".into()),
+                note: Some("古王国名".into()),
+            },
+        )
+        .unwrap();
+
+    // Write valid zh.json for b1 (clean) and b2 (with ASCII ellipsis QA issue on 2nd paragraph).
+    let b1_dir = root.join("translations").join(&meta.id).join(&b1.block_id);
+    let b2_dir = root.join("translations").join(&meta.id).join(&b2.block_id);
+    std::fs::create_dir_all(&b1_dir).unwrap();
+    std::fs::create_dir_all(&b2_dir).unwrap();
+    let zh1 = ziyuan_app::text_project::PromptBlock {
+        schema_version: b1.schema_version,
+        block_id: b1.block_id.clone(),
+        paragraphs: vec![
+            ziyuan_app::text_project::BlockParagraph {
+                id: b1.paragraphs[0].id.clone(),
+                text: "阿卡迪亚之夜。".into(),
+                inlines: Vec::new(),
+            },
+            ziyuan_app::text_project::BlockParagraph {
+                id: b1.paragraphs[1].id.clone(),
+                text: "轻柔的风。".into(),
+                inlines: Vec::new(),
+            },
+        ],
+    };
+    let zh2 = ziyuan_app::text_project::PromptBlock {
+        schema_version: b2.schema_version,
+        block_id: b2.block_id.clone(),
+        paragraphs: vec![
+            ziyuan_app::text_project::BlockParagraph {
+                id: b2.paragraphs[0].id.clone(),
+                text: "第二天的清晨。".into(),
+                inlines: Vec::new(),
+            },
+            ziyuan_app::text_project::BlockParagraph {
+                id: b2.paragraphs[1].id.clone(),
+                text: "旅人说道...出发。".into(),
+                inlines: Vec::new(),
+            },
+        ],
+    };
+    std::fs::write(b1_dir.join("zh.json"), zh1.serialized().unwrap()).unwrap();
+    std::fs::write(b2_dir.join("zh.json"), zh2.serialized().unwrap()).unwrap();
+
+    // Switch to 4 人工译稿 and trigger `g` glossary lookup on b1/p1.
+    press(&mut app, "4g");
+    let gloss_scr = screen_at(&app, 120, 32);
+    assert!(gloss_scr.contains("原文术语速查"), "{gloss_scr}");
+    assert!(gloss_scr.contains("アルカディア"), "{gloss_scr}");
+    assert!(gloss_scr.contains("阿卡迪亚"), "{gloss_scr}");
+    press(&mut app, "⎋");
+    assert!(app.modal.is_none());
+
+    // Trigger `Q` book-wide QA jump modal and press Enter to jump to b2 / p2.
+    press(&mut app, "Q");
+    assert!(matches!(app.modal, Some(Modal::QaJump { .. })));
+    let qa_scr = screen_at(&app, 120, 32);
+    assert!(qa_scr.contains("ellipsis_dash_style"), "{qa_scr}");
+    press(&mut app, "\n");
+    assert!(app.modal.is_none());
+    assert_eq!(
+        app.current_human_block().as_deref(),
+        Some(b2.block_id.as_str())
+    );
+    assert_eq!(app.human.selected, 1);
+
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -3320,3 +3320,65 @@ async fn usage_and_term_proposals_http_contract_and_viewer_boundaries() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_preview_is_viewer_readable_and_batch_issue_enforces_owner_and_fingerprint() {
+    let (base, root) = start("batch-enqueue", true).await;
+    let texts = TextProjects::new(&root);
+    let p = texts
+        .create(NewProject {
+            title: "批量入队测试".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: Provenance::default(),
+        })
+        .unwrap();
+    let ch1 = root.join("ch1.txt");
+    fs::write(&ch1, "春の夜。\n\n風の音。").unwrap();
+    texts.import(&p.id, &[ch1]).unwrap();
+
+    let preview_route = format!("/text/{}/batch/preview", p.id);
+    let issue_route = format!("/text/{}/batch/issue", p.id);
+    let req = json!({ "kind": "translate", "limit": 5 });
+
+    // Viewer can preview read-only, never enqueue.
+    let (code, preview) = call(&base, &preview_route, Some(VIEWER), Some(req.clone())).await;
+    assert_eq!(code, 200, "{preview}");
+    assert_eq!(preview["selected_count"], json!(1));
+    let fp = preview["fingerprint"].as_str().unwrap().to_owned();
+
+    assert_eq!(
+        call(
+            &base,
+            &issue_route,
+            Some(VIEWER),
+            Some(json!({ "kind": "translate", "limit": 5, "confirm": fp })),
+        )
+        .await
+        .0,
+        403
+    );
+
+    // Owner with mismatched fingerprint is rejected cleanly.
+    let (code, bad) = call(
+        &base,
+        &issue_route,
+        Some(TOKEN),
+        Some(json!({ "kind": "translate", "limit": 5, "confirm": "0000000000000000" })),
+    )
+    .await;
+    assert_eq!(code, 400, "{bad}");
+
+    // Owner with matching fingerprint enqueues regular translation task.
+    let (code, out) = call(
+        &base,
+        &issue_route,
+        Some(TOKEN),
+        Some(json!({ "kind": "translate", "limit": 5, "confirm": fp })),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["issued"].as_array().unwrap().len(), 1);
+
+    fs::remove_dir_all(root).unwrap();
+}

@@ -283,6 +283,20 @@
               <div id="project-usage-tasks" class="materials-report" aria-live="polite"></div>
               <div id="project-usage-notes" aria-live="polite"></div>
             </section>
+            <section class="text-materials" id="text-batch-panel" aria-label="受控批量推演入队">
+              <h3>受控批量推演 <small class="hint">先只读预览与估算，核对指纹后仅入队 · 须按常规批红执行与准奏</small></h3>
+              <div class="row">
+                <select id="batch-kind" data-view class="shrink">
+                  <option value="translate">批量初译（空闲未译／失败／已撤块）</option>
+                  <option value="review">批量双路审校（已准奏／待御览块）</option>
+                </select>
+                <select id="batch-chapter" data-view class="shrink"><option value="">全书按章序</option></select>
+                <input id="batch-limit" type="number" min="1" max="50" value="20" data-view class="shrink" style="max-width:86px" aria-label="单次块数上限">
+                <button class="small primary shrink" id="batch-preview-run" type="button" data-view>推演预览</button>
+              </div>
+              <p class="hint" id="batch-status" role="status" aria-live="polite">选择项目后可预览受控批量入队。</p>
+              <div id="batch-result" class="materials-report" aria-live="polite"></div>
+            </section>
             <section class="text-memory" id="text-export" aria-label="章节导出"></section>
 
             <!-- Persistent host: renderTextNow never replaces this editor's DOM. -->
@@ -442,7 +456,7 @@
               <div id="materials-bundle-preview" class="materials-report" aria-live="polite"></div>
               <div id="materials-proposals" class="materials-report" aria-live="polite"></div>
               <div id="materials-diff" class="materials-report" aria-live="polite"></div>
-              <div class="materials-qa-bar"><label class="hint" for="materials-qa-filter">筛选</label><select id="materials-qa-filter"><option value="">全部</option><option value="no_translation">没有有效译稿</option><option value="missing_paragraph">缺段</option><option value="paragraph_id_mismatch">段号不一致</option><option value="duplicate_paragraph">段号重复</option><option value="extra_paragraph">多段</option><option value="empty_translation">空译</option><option value="untranslated">疑似未翻译</option><option value="number_mismatch">数字不一致</option><option value="duplicate_text">重复译文</option><option value="term_inconsistent">术语不一致</option><option value="source_script_leak">源语字符残留</option><option value="punctuation_mismatch">标点异常</option></select><button class="small" id="materials-qa-ignore" type="button">忽略选中</button></div>
+              <div class="materials-qa-bar"><label class="hint" for="materials-qa-filter">筛选</label><select id="materials-qa-filter"><option value="">全部</option><option value="no_translation">没有有效译稿</option><option value="missing_paragraph">缺段</option><option value="paragraph_id_mismatch">段号不一致</option><option value="duplicate_paragraph">段号重复</option><option value="extra_paragraph">多段</option><option value="empty_translation">空译</option><option value="untranslated">疑似未翻译</option><option value="number_mismatch">数字不一致</option><option value="duplicate_text">重复译文</option><option value="term_inconsistent">术语不一致</option><option value="source_script_leak">源语字符残留</option><option value="punctuation_mismatch">标点异常</option><option value="ellipsis_dash_style">省略号／破折号体例</option><option value="quote_nesting">引号同级嵌套</option></select><button class="small" id="materials-qa-ignore" type="button">忽略选中</button></div>
               <div id="materials-qa-result" class="materials-report" aria-live="polite"></div>
               <div id="materials-tm-result" class="materials-report" aria-live="polite"></div>
               <div id="materials-comment-result" class="materials-report" aria-live="polite"></div>
@@ -1079,6 +1093,7 @@ function ensureTextBridges() {
         isAuthed: () => !!state,
         isViewer: () => !state || !!state.viewer,
         getProjectId: () => textProjectId,
+        getProject: () => textProject,
         getBlockId: () => textBlockId,
         getBlock: () => textBlock,
         getHall: () => hall,
@@ -1089,6 +1104,7 @@ function ensureTextBridges() {
         selectTextBlock,
         navigateToParagraph,
         gotoTask,
+        onBatchIssued: () => loadTextProject(),
         onRenderNeoView: () => { if (typeof renderNeoView === "function") renderNeoView(); },
         onInlineGlossaryUpdated: (project) => {
           if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
@@ -1256,6 +1272,7 @@ async function loadTextProject() {
     const loaded = await api("/text/" + encodeURIComponent(project));
     if (project !== textProjectId) return;
     textProject = loaded;
+    textBridgesCtrl?.syncBatchChapters(loaded);
     loadMemoryStatus(JSON.stringify(loaded));
     if ($("workspace-tab-materials")?.getAttribute("aria-selected") === "true") ensureMaterialsLoaded();
   } catch (e) {

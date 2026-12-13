@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Clear, List, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ziyuan_app::{DoctorSeverity, RevertStatus};
 use ziyuan_core::{Department, Verdict};
 
@@ -371,6 +371,39 @@ impl App {
                 let popup = centered(area, width, height);
                 frame.render_widget(Clear, popup);
                 frame.render_widget(paragraph, popup);
+            }
+            Modal::QaJump {
+                project,
+                issues,
+                selected,
+            } => {
+                let items: Vec<ListItem> = issues
+                    .iter()
+                    .map(|issue| {
+                        let loc = if issue.paragraph.is_empty() {
+                            issue.block.clone()
+                        } else {
+                            format!("{} / {}", issue.block, issue.paragraph)
+                        };
+                        ListItem::new(format!("[{loc}] {} — {}", issue.code, issue.message))
+                    })
+                    .collect();
+                let width = 86u16.min(area.width);
+                let height = (items.len() as u16 + 2).clamp(5, 22).min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                let mut state = ListState::default().with_selected(Some(*selected));
+                frame.render_stateful_widget(
+                    List::new(items)
+                        .block(modal_block(format!(
+                            "整书确定性 QA 问题跳转 · {project}（共 {} 条 · Enter 定位）",
+                            issues.len()
+                        )))
+                        .highlight_style(Style::new().fg(Color::Black).bg(GOLD).bold())
+                        .highlight_symbol("▶ "),
+                    popup,
+                    &mut state,
+                );
             }
         }
     }

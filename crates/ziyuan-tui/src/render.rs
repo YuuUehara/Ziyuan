@@ -279,6 +279,9 @@ impl App {
             (Some(Modal::Confirm(_)), _) => &[("y", "确认"), ("其他键", "取消")],
             (Some(Modal::Notice(_)), _) => &[("任意键", "退朝")],
             (Some(Modal::Doctor(_)), _) => &[("r", "刷新"), ("其他键", "关闭")],
+            (Some(Modal::QaJump { .. }), _) => {
+                &[("↑↓", "选问题"), ("Enter", "跳转定位"), ("Esc", "关闭")]
+            }
             (Some(Modal::Revert(report)), _) => {
                 let actionable =
                     report.safe && report.files.iter().any(|f| f.status == RevertStatus::Ready);
@@ -346,6 +349,8 @@ impl App {
                 ("[ ]", "换项目"),
                 (", .", "换块"),
                 ("Enter", "改当前段"),
+                ("g", "术语速查"),
+                ("Q", "整书质检跳转"),
                 ("s", "保存"),
                 ("u", "送审"),
                 ("a", "准奏"),

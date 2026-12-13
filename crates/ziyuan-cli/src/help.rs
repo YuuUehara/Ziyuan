@@ -306,6 +306,7 @@ init import preview import-docx import-epub import-srt \
 export-finished export-originals export-docx export-epub export-srt \
 show usage check human recovery evidence verification \
 translate review revise references zhupi finalize reopen context status resume \
+batch-preview batch-issue \
 qa qa-report qa-ignore termbase concordance tm comment compare version memory \
 backup restore source-update issue read preflight search draft-replace tmx help \
 save submit approve apply authorize build list add update delete adopt suggest \

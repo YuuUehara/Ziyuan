@@ -102,6 +102,12 @@ pub(crate) enum Modal {
     Revert(RevertReport),
     /// 脉案自检（严格只读，不落盘、不回显密文）：按 `r` 刷新，其他键关闭。
     Doctor(DoctorReport),
+    /// 整书确定性 QA 问题跳转列表（`4 人工译稿` 按 `Q` 打开）：`↑↓` 选择，`Enter` 跳转对应块与段，`Esc` 关闭。
+    QaJump {
+        project: String,
+        issues: Vec<ziyuan_app::translation::ProjectQaIssue>,
+        selected: usize,
+    },
 }
 
 #[derive(Clone)]

@@ -27,6 +27,8 @@ pub const KNOWN_QA_CODES: &[&str] = &[
     "term_inconsistent",
     "source_script_leak",
     "punctuation_mismatch",
+    "ellipsis_dash_style",
+    "quote_nesting",
 ];
 
 /// 单条确定性 QA 误报忽略记录（仅影响本项目确定性 QA 展示，不写入朝廷事件簿）。
@@ -325,6 +327,20 @@ impl Translations {
                     issues.push(QaIssue {
                         paragraph: source_para.id.clone(),
                         code: "punctuation_mismatch",
+                        message,
+                    });
+                }
+                if let Some(message) = detect_ellipsis_dash_style(&target_para.text) {
+                    issues.push(QaIssue {
+                        paragraph: source_para.id.clone(),
+                        code: "ellipsis_dash_style",
+                        message,
+                    });
+                }
+                if let Some(message) = detect_quote_nesting(&target_para.text) {
+                    issues.push(QaIssue {
+                        paragraph: source_para.id.clone(),
+                        code: "quote_nesting",
                         message,
                     });
                 }
@@ -858,5 +874,86 @@ pub(super) fn detect_punctuation_mismatch(target: &str) -> Option<String> {
         None
     } else {
         Some(format!("标点异常：{}。", parts.join("；")))
+    }
+}
+
+/// 检出中文正文里混用的 ASCII 省略号（`...`）或双连字符破折号（`--`），建议规范为 `……`／`——`。
+/// 仅在含至少 2 个汉字的段落生效，并先剥离 URL 以免误报链接或 CLI 参数。
+pub(super) fn detect_ellipsis_dash_style(target: &str) -> Option<String> {
+    let cleaned = strip_urls(target);
+    let cjk_count = cleaned.chars().filter(|&c| is_cjk_ideograph(c)).count();
+    if cjk_count < 2 {
+        return None;
+    }
+    let has_ascii_ellipsis = cleaned.contains("...");
+    // 跳过紧贴 ASCII 字母/数字的 `--flag` 或数字范围，仅捕获中文语境下的破折号混用。
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut has_ascii_dash = false;
+    let mut i = 0;
+    while i + 1 < chars.len() {
+        if chars[i] == '-' && chars[i + 1] == '-' {
+            let mut end = i + 2;
+            while end < chars.len() && chars[end] == '-' {
+                end += 1;
+            }
+            let next_is_cli_flag = end < chars.len()
+                && chars[end].is_ascii_alphabetic()
+                && (i == 0 || chars[i - 1].is_whitespace());
+            if !next_is_cli_flag {
+                has_ascii_dash = true;
+                break;
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    let mut parts = Vec::new();
+    if has_ascii_ellipsis {
+        parts.push("含 ASCII 省略号「...」（宜改为「……」）");
+    }
+    if has_ascii_dash {
+        parts.push("含 ASCII 连字符破折号「--」（宜改为「——」）");
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("中文标点体例：{}。", parts.join("；")))
+    }
+}
+
+/// 检出已配对但同级重复嵌套的中文引号（如 `“……“……”……”` 或 `「……「……」……」`），
+/// 提示内层改用单引号 `‘’` 或双直角引号 `『』`；未配对情况由 `punctuation_mismatch` 负责，不重复报错。
+pub(super) fn detect_quote_nesting(target: &str) -> Option<String> {
+    let cleaned = strip_urls(target);
+    const QUOTES: &[(char, char, &str, &str)] =
+        &[('“', '”', "“”", "‘’"), ('「', '」', "「」", "『』")];
+    let mut nested = Vec::new();
+    for &(open, close, label, inner_hint) in QUOTES {
+        let mut depth: i32 = 0;
+        let mut max_depth: i32 = 0;
+        let mut broken = false;
+        for ch in cleaned.chars() {
+            if ch == open {
+                depth += 1;
+                if depth > max_depth {
+                    max_depth = depth;
+                }
+            } else if ch == close {
+                depth -= 1;
+                if depth < 0 {
+                    broken = true;
+                    break;
+                }
+            }
+        }
+        if !broken && depth == 0 && max_depth >= 2 {
+            nested.push(format!("同级嵌套 {label}（内层宜用 {inner_hint}）"));
+        }
+    }
+    if nested.is_empty() {
+        None
+    } else {
+        Some(format!("引号层级异常：{}。", nested.join("；")))
     }
 }

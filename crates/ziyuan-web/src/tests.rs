@@ -2546,6 +2546,7 @@ async fn neo_panel_asset_and_classical_theme_contract() {
         ("materials-panel.mjs", include_str!("materials-panel.mjs")),
         ("text-render.mjs", include_str!("text-render.mjs")),
         ("text-bridges.mjs", include_str!("text-bridges.mjs")),
+        ("batch-enqueue.mjs", include_str!("batch-enqueue.mjs")),
     ] {
         let resp = super::asset(axum::extract::Path(name.into())).await;
         assert_eq!(resp.status(), axum::http::StatusCode::OK, "{name}");
@@ -2565,6 +2566,7 @@ async fn neo_panel_asset_and_classical_theme_contract() {
         ("materials-panel.mjs", include_str!("materials-panel.mjs")),
         ("text-render.mjs", include_str!("text-render.mjs")),
         ("text-bridges.mjs", include_str!("text-bridges.mjs")),
+        ("batch-enqueue.mjs", include_str!("batch-enqueue.mjs")),
     ] {
         assert!(!src.contains("innerHTML"), "{name} must use pure DOM API");
     }

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 1.52.0 — 2026-12-13
+
+- **翰林院译书工作台深化（受控批量推演入队、中文标点 QA 规则增强、TUI 译稿对齐）与后端七大业务单文件模块化拆分（零新增事件与玉玺代码）**：
+  - **受控批量译书推演预览与指纹确认入队（[batch.rs](crates/ziyuan-app/src/translation/batch.rs)）**：支持按章（`chapter`）、块状态（`states`）、任务种类（`translate` 初译／`review` 礼部双路审校）与单次数量上限（默认 `20`、硬上限 `50`）只读推演待入队块清单，计算源文字数、粗略输入 token 估算及确定性 16 位 SHA-256 预览指纹；仅当人工核对预览并回传匹配 `--confirm`／`confirm` 指纹时才逐块调用既有 `issue_translation` / `issue_review` 下发常规诏令（仅入队，绝不自动调用模型、绝不自动批红／落盘，失效与不确定块自动跳过并注明原因）。CLI 新增 `ziyuan text batch-preview` 与 `ziyuan text batch-issue --confirm <指纹>`（含补全词表）；Web 新增 `POST /api/text/{project}/batch/preview`（观政只读可读）、`POST /api/text/{project}/batch/issue`（观政返回 403）及「通读交稿 → 受控批量推演与入队」纯 DOM 模块 [batch-enqueue.mjs](crates/ziyuan-web/src/batch-enqueue.mjs)（配 [batch-enqueue.test.mjs](crates/ziyuan-web/src/batch-enqueue.test.mjs)，全仓前端单测增至 **198** 条）。
+  - **确定性中文排版 QA 规则增强（[qa.rs](crates/ziyuan-app/src/translation/verification/qa.rs)）**：新增 `ellipsis_dash_style`（检测中文译文中的 ASCII `...` 与 `--`，自动跳过 URL 与 `--flag` 命令行词元）与 `quote_nesting`（检测同级嵌套 `“”`／`「」` 引号且不与 `punctuation_mismatch` 重复误报），全面接入 `KNOWN_QA_CODES`、`qa-ignore` 白名单、Web 整书质检筛选与 TUI 质检标签。
+  - **TUI「4 人工译稿」三端对齐（[human.rs](crates/ziyuan-tui/src/human.rs)）**：在「人工译稿」页签新增只读 `g` 键「原文术语速查」（按当前段原文自动匹配本地资料草稿与已批准上下文，无命中时回退展示前 15 条项目词条）与 `Q` 键「整书确定性 QA 跳转列表」（`↑/↓`/`k/j` 选择、回车 `Enter` 直跳对应块与段落编辑、`Esc` 关闭），补充端到端 TUI 测试。
+  - **后端七个超大业务单文件无损模块化拆分**：全部拆为职责单一且每文件不超过 760 行的子模块（对外公共 API、CLI／Web 契约、事件簿格式与 `unsafe_code = "forbid"` 边界零变动）：
+    - `ziyuan-storage`：`codec.rs` -> `codec.rs`＋`codec/{encode,decode,tests}.rs`；`workspace.rs` -> `workspace.rs`＋`workspace/{guard,tests,recovery_tests}.rs`；`recovery.rs` -> `recovery.rs`＋`recovery/{validation,tests,v2_tests}.rs`。
+    - `ziyuan-sandbox-windows`：`windows.rs` -> `windows.rs`＋`windows/{profile,stdio,tests}.rs`（连同既有 `{acl,door,env}.rs`，全部私有 FFI 仍封装于 `windows/` 模块树内）。
+    - `ziyuan-app`：`edicts.rs` -> `edicts.rs`＋`edicts/{apply,revert,tests}.rs`。
+    - `ziyuan-cli`：`translation_commands.rs` -> `translation_commands.rs`＋`translation_commands/{batch,materials,tests}.rs`。
+    - `ziyuan-runtime`：`mcp.rs` -> `mcp.rs`＋`mcp/{client,tests}.rs`。
+- 登记次版本 `1.52.0`（序号 91，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [使用指南](docs/guide.md)、[翰林院译书指南](docs/novel-translation.md)、[体系结构](docs/architecture.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.52.0 验收记录](docs/acceptance/1.52.0.md)。
+
 ## 1.51.0 — 2026-12-13
 
 - **Web「奉天门」深度模块化瘦身与「宋韵五境」实机浏览器巡检润色（零新增事件与玉玺代码）**：

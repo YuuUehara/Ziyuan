@@ -451,6 +451,195 @@ impl App {
         self.human.blocks.get(self.human.block).cloned()
     }
 
+    /// `4 人工译稿` 原文术语速查（按 `g` 打开，严格只读）：
+    /// 优先列出命中当前段原文的本地资料草稿与已批准上下文术语／人物，无命中时列出项目词表摘录。
+    pub(crate) fn open_human_glossary(&mut self) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        let source_text = self
+            .human
+            .paragraphs
+            .get(self.human.selected)
+            .map(|p| p.source.as_str())
+            .unwrap_or("");
+        let para_id = self
+            .human
+            .paragraphs
+            .get(self.human.selected)
+            .map(|p| p.id.as_str())
+            .unwrap_or("—");
+        let translations = Translations::new(&self.config.root);
+        let mut entries: Vec<(String, String, String)> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+
+        if let Ok(Some(draft)) = translations.material_draft(&project) {
+            for t in &draft.material.terms {
+                let src = t.source.trim();
+                if src.is_empty() {
+                    continue;
+                }
+                let allowed = t.allowed.join(" / ");
+                let note = t
+                    .note
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!("（{s}）"))
+                    .unwrap_or_default();
+                if seen.insert(("term", src.to_owned())) {
+                    entries.push((
+                        src.to_owned(),
+                        format!("{allowed}{note}"),
+                        "草稿术语".into(),
+                    ));
+                }
+            }
+            for p in &draft.material.persons {
+                let name = p.name.trim();
+                if !name.is_empty() && seen.insert(("person", name.to_owned())) {
+                    let aliases = if p.aliases.is_empty() {
+                        String::new()
+                    } else {
+                        format!("（别名：{}）", p.aliases.join(" / "))
+                    };
+                    entries.push((
+                        name.to_owned(),
+                        format!("{name}{aliases}"),
+                        "草稿人物".into(),
+                    ));
+                }
+                for alias in &p.aliases {
+                    let alias = alias.trim();
+                    if !alias.is_empty() && seen.insert(("person", alias.to_owned())) {
+                        entries.push((
+                            alias.to_owned(),
+                            format!("{name}（别名）"),
+                            "草稿人物".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Ok(Some(ctx)) = translations.current_context(&project) {
+            match ctx.glossary {
+                ziyuan_app::translation::Glossary::Legacy(list) => {
+                    for g in list {
+                        let src = g.source.trim();
+                        if !src.is_empty() && seen.insert(("ctx", src.to_owned())) {
+                            entries.push((
+                                src.to_owned(),
+                                g.allowed.join(" / "),
+                                format!("已批 v{}", ctx.version),
+                            ));
+                        }
+                    }
+                }
+                ziyuan_app::translation::Glossary::Structured(sg) => {
+                    for t in sg.terms {
+                        let src = t.source.trim();
+                        if !src.is_empty() && seen.insert(("term", src.to_owned())) {
+                            entries.push((
+                                src.to_owned(),
+                                t.allowed.join(" / "),
+                                format!("已批 v{}", ctx.version),
+                            ));
+                        }
+                    }
+                    for p in sg.persons {
+                        let name = p.name.trim();
+                        if !name.is_empty() && seen.insert(("person", name.to_owned())) {
+                            entries.push((
+                                name.to_owned(),
+                                name.to_owned(),
+                                format!("已批 v{}", ctx.version),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out = format!("原文术语速查 · 项目 {project} · 当前段 {para_id}\n");
+        if entries.is_empty() {
+            out.push_str("\n当前项目尚未登记术语或人物资料（草稿与已批准上下文均为空）。\n可在 Web「资料」页或 CLI `ziyuan text termbase import` 导入术语表。");
+            self.modal = Some(crate::app::Modal::Notice(out));
+            return;
+        }
+        let hits: Vec<&(String, String, String)> = entries
+            .iter()
+            .filter(|(src, _, _)| !source_text.is_empty() && source_text.contains(src.as_str()))
+            .collect();
+        if !hits.is_empty() {
+            out.push_str(&format!("\n命中当前段原文（{} 条）：\n", hits.len()));
+            for (src, target, origin) in hits.into_iter().take(20) {
+                out.push_str(&format!("  · {src} → {target}  [{origin}]\n"));
+            }
+        } else {
+            out.push_str(&format!(
+                "\n当前段原文未命中专名；项目共有 {} 条词表，前 15 条：\n",
+                entries.len()
+            ));
+            for (src, target, origin) in entries.iter().take(15) {
+                out.push_str(&format!("  · {src} → {target}  [{origin}]\n"));
+            }
+        }
+        out.push_str("\n（严格只读速查，不改译稿，也不代表上下文已批准）");
+        self.modal = Some(crate::app::Modal::Notice(out));
+    }
+
+    /// `4 人工译稿` 整书确定性 QA 问题跳转列表（按 `Q` 打开，严格只读）。
+    pub(crate) fn open_human_qa_jump(&mut self) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        let translations = Translations::new(&self.config.root);
+        let statuses = self
+            .session
+            .translation_status(&self.config.root, &project)
+            .ok();
+        match translations.project_qa_report(&project, statuses.as_deref()) {
+            Ok(report) => {
+                if report.issues.is_empty() {
+                    self.info(format!(
+                        "整书确定性 QA 通过：已核对 {} 块，0 条待处理问题（已忽略 {} 条）",
+                        report.summary.checked_blocks, report.summary.ignored_issues
+                    ));
+                } else {
+                    self.modal = Some(crate::app::Modal::QaJump {
+                        project,
+                        issues: report.issues,
+                        selected: 0,
+                    });
+                }
+            }
+            Err(error) => self.error(format!("整书质检失败：{error}")),
+        }
+    }
+
+    /// 定位到指定块与段（用于整书 QA 问题跳转）。
+    pub(crate) fn jump_human_to(&mut self, block: &str, paragraph: &str) {
+        let Some(block_idx) = self.human.blocks.iter().position(|b| b == block) else {
+            self.error(format!("未找到块 {block}"));
+            return;
+        };
+        self.human.block = block_idx;
+        self.load_human_block();
+        if !paragraph.is_empty()
+            && let Some(para_idx) = self.human.paragraphs.iter().position(|p| p.id == paragraph)
+        {
+            self.human.selected = para_idx;
+        }
+        let target = if paragraph.is_empty() {
+            block.to_owned()
+        } else {
+            format!("{block} / {paragraph}")
+        };
+        self.info(format!("已跳转至 {target}（按 Enter 编辑该段）"));
+    }
+
     fn human_target(&mut self) -> Option<(String, String)> {
         let project = self.current_human_project();
         let block = self.current_human_block();
@@ -508,6 +697,8 @@ fn qa_code_label(code: &str) -> &str {
         "term_inconsistent" => "术语不一致",
         "source_script_leak" => "源语残留",
         "punctuation_mismatch" => "标点异常",
+        "ellipsis_dash_style" => "省略号/破折号",
+        "quote_nesting" => "引号嵌套",
         other => other,
     }
 }

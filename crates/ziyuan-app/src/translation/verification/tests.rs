@@ -1,4 +1,7 @@
-use super::qa::{detect_punctuation_mismatch, detect_source_script_leak, format_number_mismatch};
+use super::qa::{
+    detect_ellipsis_dash_style, detect_punctuation_mismatch, detect_quote_nesting,
+    detect_source_script_leak, format_number_mismatch,
+};
 
 #[test]
 fn formats_number_mismatch_without_debug_quotes() {
@@ -93,6 +96,27 @@ fn detects_punctuation_mismatches_without_false_positives() {
     assert!(half.contains("?") && half.contains("!"), "{half}");
     let both = detect_punctuation_mismatch("《长安记，你好,世界").unwrap();
     assert!(both.contains("《》未配对") && both.contains(","), "{both}");
+}
+
+#[test]
+fn detects_chinese_ellipsis_dash_style_and_quote_nesting_cleanly() {
+    assert!(detect_ellipsis_dash_style("夜色渐深……他停下脚步——远处传来钟声。").is_none());
+    assert!(detect_ellipsis_dash_style("参见 https://example.com/a...b--c 即可。").is_none());
+    assert!(detect_ellipsis_dash_style("可执行 --flag 开关。").is_none());
+    assert!(detect_ellipsis_dash_style("... --").is_none());
+    let ell = detect_ellipsis_dash_style("他低声说道...算了。").unwrap();
+    assert!(ell.contains("..."), "{ell}");
+    let dash = detect_ellipsis_dash_style("那个人--正是故友。").unwrap();
+    assert!(dash.contains("--"), "{dash}");
+
+    assert!(detect_quote_nesting("他说：“她说‘快走’。”").is_none());
+    assert!(detect_quote_nesting("「他说『快走』。」").is_none());
+    // Unbalanced quotes belong to punctuation_mismatch, not quote_nesting.
+    assert!(detect_quote_nesting("「外层「内层」").is_none());
+    let n1 = detect_quote_nesting("他说：“她说“快走”。”").unwrap();
+    assert!(n1.contains("“”") && n1.contains("‘’"), "{n1}");
+    let n2 = detect_quote_nesting("「他说「快走」。」").unwrap();
+    assert!(n2.contains("「」") && n2.contains("『』"), "{n2}");
 }
 
 #[test]

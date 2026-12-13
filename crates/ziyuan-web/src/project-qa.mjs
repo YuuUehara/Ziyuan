@@ -14,6 +14,8 @@ export const QA_CODE_LABELS = Object.freeze({
   term_inconsistent: "术语不一致",
   source_script_leak: "源语字符残留",
   punctuation_mismatch: "标点异常",
+  ellipsis_dash_style: "省略号／破折号体例",
+  quote_nesting: "引号同级嵌套",
 });
 
 export function qaCodeLabel(code) {

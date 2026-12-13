@@ -9,6 +9,7 @@
 //! `blocks/<块>.json` 逐字节相同，即 [`PromptBlock::serialized`]）的哈希；
 //! 译稿哈希是 `zh.json` 文件字节的哈希。
 pub mod backup;
+mod batch;
 mod comments;
 mod compare;
 mod concordance;
@@ -51,6 +52,10 @@ mod tests;
 
 pub use crate::text_project::update::{SourceChange, SourceUpdate, SourceUpdatePreview};
 pub use backup::{BackupBundle, BackupManifest, inspect_backup, restore_backup};
+pub use batch::{
+    BatchCandidate, BatchIssueOutcome, BatchKind, BatchPreview, BatchRequest, DEFAULT_BATCH_LIMIT,
+    MAX_BATCH_LIMIT,
+};
 pub use compare::TranslationChange as VersionChange;
 pub use context::{
     ContextManifest, ContextSnapshot, GLOSSARY_FILE, GlossaryEntry, ManifestFile, STYLE_FILE,

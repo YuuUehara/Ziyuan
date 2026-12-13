@@ -72,6 +72,7 @@ impl App {
         }
         let count = match &self.modal {
             Some(Modal::Choose { kind, .. }) => self.options(*kind).len().max(1),
+            Some(Modal::QaJump { issues, .. }) => issues.len().max(1),
             _ => 1,
         };
         let Some(modal) = &mut self.modal else {
@@ -131,6 +132,20 @@ impl App {
                 KeyCode::Up | KeyCode::Char('k') => *selected = (*selected + count - 1) % count,
                 KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1) % count,
                 KeyCode::Enter => self.submit_choice(),
+                _ => {}
+            },
+            Modal::QaJump { selected, .. } => match key.code {
+                KeyCode::Up | KeyCode::Char('k') => *selected = (*selected + count - 1) % count,
+                KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1) % count,
+                KeyCode::Enter => {
+                    if let Some(Modal::QaJump {
+                        issues, selected, ..
+                    }) = self.modal.take()
+                        && let Some(issue) = issues.get(selected)
+                    {
+                        self.jump_human_to(&issue.block, &issue.paragraph);
+                    }
+                }
                 _ => {}
             },
             // 已在本函数开头处理。

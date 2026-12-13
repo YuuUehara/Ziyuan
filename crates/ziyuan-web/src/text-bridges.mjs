@@ -10,6 +10,7 @@ export function mountTextBridges({
   isAuthed,
   isViewer,
   getProjectId,
+  getProject = () => null,
   getBlockId,
   getBlock,
   getHall,
@@ -20,6 +21,7 @@ export function mountTextBridges({
   selectTextBlock,
   navigateToParagraph,
   gotoTask,
+  onBatchIssued = () => {},
   onRenderNeoView,
   onInlineGlossaryUpdated,
   onVerificationViewChange = () => {},
@@ -28,6 +30,7 @@ export function mountTextBridges({
   loadVerificationMod = () => import("/assets/verification-panel.mjs"),
   loadTextVersionsMod = () => import("/assets/text-versions.mjs"),
   loadInlineGlossaryMod = () => import("/assets/glossary-inline.mjs"),
+  loadBatchEnqueueMod = () => import("/assets/batch-enqueue.mjs"),
 }) {
   let projectQaCtrl = null;
   let projectQaCtrlPromise = null;
@@ -47,6 +50,39 @@ export function mountTextBridges({
   let inlineGlossaryProjectId = null;
   let inlineGlossaryEntries = [];
   let inlineGlossaryReq = 0;
+
+  let batchCtrl = null;
+  let batchCtrlPromise = null;
+  function ensureBatchController() {
+    if (batchCtrl) return Promise.resolve(batchCtrl);
+    if (!batchCtrlPromise) {
+      batchCtrlPromise = loadBatchEnqueueMod()
+        .then(({ createBatchEnqueueController }) => {
+          batchCtrl = createBatchEnqueueController({
+            doc,
+            getById: $,
+            getProjectId,
+            getProject,
+            isViewer: () => !isAuthed() || isViewer(),
+            apiCall: api,
+            formatLocation,
+            formatError: (e) => formatAdvice(e?.body?.error || e?.message),
+            onIssued: () => onBatchIssued(),
+          });
+          batchCtrl.syncChapters(getProject());
+          return batchCtrl;
+        })
+        .catch((err) => {
+          batchCtrlPromise = null;
+          console.error(err);
+          return null;
+        });
+    }
+    return batchCtrlPromise;
+  }
+  $("batch-preview-run")?.addEventListener("click", () => {
+    if (!batchCtrl) ensureBatchController().then((c) => c?.runPreview());
+  });
 
   async function toggleProjectQaIgnore(entry, remove) {
     const project = getProjectId();
@@ -174,6 +210,7 @@ export function mountTextBridges({
   }
 
   function resetProjectUsage(projectId) {
+    batchCtrl?.reset(projectId);
     if (textUsageSummaryCache && textUsageSummaryCache.project !== projectId) {
       textUsageSummaryCache = null;
     }
@@ -383,6 +420,7 @@ export function mountTextBridges({
     humanEditorEnabled,
     updateHumanModeBar,
     setHumanEditorEnabled,
+    syncBatchChapters: (proj) => batchCtrl?.syncChapters(proj),
     getQaNavigator: () => qaNavigator,
     getUsageSummaryCache: () => textUsageSummaryCache,
   };

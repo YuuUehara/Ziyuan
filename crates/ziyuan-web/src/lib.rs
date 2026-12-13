@@ -157,6 +157,7 @@ async fn asset(axum::extract::Path(name): axum::extract::Path<String>) -> axum::
         "text-import-export.mjs" => include_str!("text-import-export.mjs"),
         "text-render.mjs" => include_str!("text-render.mjs"),
         "text-bridges.mjs" => include_str!("text-bridges.mjs"),
+        "batch-enqueue.mjs" => include_str!("batch-enqueue.mjs"),
         "memory-references.mjs" => include_str!("memory-references.mjs"),
         "court-edicts.mjs" => include_str!("court-edicts.mjs"),
         "court-halls.mjs" => include_str!("court-halls.mjs"),
@@ -400,6 +401,8 @@ fn router_for(app: AppState) -> Router {
             get(text::verification_associations),
         )
         .route("/text/{project}/qa-report", get(text::qa_report))
+        .route("/text/{project}/batch/preview", post(text::batch_preview))
+        .route("/text/{project}/batch/issue", post(text::batch_issue))
         .route("/text/{project}/usage", get(text::usage))
         .route(
             "/text/{project}/qa-ignores",

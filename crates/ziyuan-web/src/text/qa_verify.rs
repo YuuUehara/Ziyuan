@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use ziyuan_app::AppError;
 use ziyuan_app::translation::{
-    EvidenceInput, TmSuggestion, Translations, VerificationInput, merge_tm_suggestions,
-    score_tm_similarity,
+    BatchRequest, EvidenceInput, TmSuggestion, Translations, VerificationInput,
+    merge_tm_suggestions, score_tm_similarity,
 };
 
 use super::memory_refs::memory_provider;
@@ -414,4 +414,41 @@ pub(crate) async fn usage(
         obj.insert("founded".into(), json!(founded));
     }
     Ok(Json(value))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct BatchIssueBody {
+    #[serde(flatten)]
+    pub request: BatchRequest,
+    #[serde(default)]
+    pub confirm: String,
+}
+
+/// 受控批量译书推演预览（纯只读，观政可用，不落盘、不发请求）。
+pub(crate) async fn batch_preview(
+    State(app): State<AppState>,
+    UrlPath(project): UrlPath<String>,
+    Json(req): Json<BatchRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let root = app.0.config.root.clone();
+    let preview = app
+        .with_session(move |s| s.preview_translation_batch(&root, &project, &req))
+        .await?;
+    Ok(Json(json!(preview)))
+}
+
+/// 核对预览指纹后批量下发常规译书／审校诏令（只入队；观政经中间件返回 403）。
+pub(crate) async fn batch_issue(
+    State(app): State<AppState>,
+    UrlPath(project): UrlPath<String>,
+    Json(body): Json<BatchIssueBody>,
+) -> Result<Json<Value>, ApiError> {
+    let root = app.0.config.root.clone();
+    let outcome = app
+        .with_session(move |s| {
+            s.issue_translation_batch(&root, &project, &body.request, &body.confirm)
+        })
+        .await?;
+    app.emit("changed", json!({}));
+    Ok(Json(json!(outcome)))
 }
