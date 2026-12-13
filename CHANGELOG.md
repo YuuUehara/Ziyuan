@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 1.55.0 — 2026-12-14
+
+- **全工作区剩余超千行后端业务文件清零与六大巨型单测模块无损拆分（纯内部工程重构，零新增事件与玉玺代码，零公共 API 与运行时行为变动）**：
+  - **七个剩余超千行后端业务文件无损模块化（拆分后全工作区 12 个 crate 所有生产 `.rs` 单文件均低于 1,000 行）**：
+    - `ziyuan-app`：`translation/materials/termbase.rs`（1,472 → 370 行）拆出 `termbase/{csv,tbx,propose,a3_tests}.rs`；`text_project/document.rs`（1,349 → 574 行）拆出 `document/{inlines,tests}.rs`；`translation/updates.rs`（1,030 → 459 行）拆出 `updates/tests.rs`。
+    - `ziyuan-storage`：`lib.rs`（1,320 → 287 行）拆出 `event_log.rs`、`releases.rs` 与 `tests.rs`（对外 `pub use` 完整不变）；`json_file.rs`（1,032 → 450 行）拆出 `json_file/tests.rs`（保留 `json_file::tests::*` 子进程 `--exact` 路径）。
+    - `ziyuan-memory`：`index.rs`（1,289 → 538 行）拆出 `index/tests.rs`。
+    - `ziyuan-runtime`：`haoshe.rs`（1,235 → 618 行）拆出 `haoshe/tests.rs`（与既有 `haoshe/{proxy,windows}.rs` 并列）。
+  - **六个 2,200–4,006 行巨型单测文件按主题拆分为高内聚子模块（测试覆盖零减少，全部 `unsafe_code = "forbid"` 边界不变）**：
+    - `ziyuan-app/src/tests.rs`（4,006 行）→ 共享夹具＋`tests/{court_routing,censor_debate,works_review,dag_and_replay,staging_and_revise}.rs`。
+    - `ziyuan-app/src/translation/tests.rs`（3,506 行）→ `Fx` 夹具＋`tests/{workflow,lifecycle_export,refs_and_verify,human_and_qa}.rs`。
+    - `ziyuan-web/src/text_tests.rs`（3,402 行）→ 共享夹具与 `memory_api_child`＋`text_tests/{context_export,workflow_and_refs,human_and_assets,delivery_and_qa}.rs`。
+    - `ziyuan-web/src/tests.rs`（2,573 行）→ 共享服务夹具＋`tests/{auth_and_court,edicts_and_dag,ops_and_neo}.rs`。
+    - `ziyuan-governance/src/tests.rs`（2,261 行）→ 共享辅助＋`tests/{modes_and_censor,dag_and_personnel,translation_events}.rs`。
+    - `ziyuan-runtime/src/tools/tests.rs`（2,215 行）→ 共享工作区夹具＋`tests/{core_tools,apply_and_symbols,editing_and_analysis}.rs`。
+- 登记次版本 `1.55.0`（序号 94，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.55.0 验收记录](docs/acceptance/1.55.0.md)。
+
 ## 1.54.0 — 2026-12-14
 
 - **工部编程 Agent 实战效率与多厂商成本控制再进阶（零新增事件与玉玺代码）**：
