@@ -52,6 +52,8 @@ use crate::views::{
     records, state,
 };
 const INDEX_HTML: &str = include_str!("index.html");
+/// 奉天门主样式表（宋韵五境与宋刻乌丝栏），公开路由 `/theme.css` 以保证登录页首屏即有完整样式。
+const THEME_CSS: &str = include_str!("theme.css");
 
 /// 人工译稿标记编辑器的纯逻辑（`editor-core.mjs`）。浏览器经 `/assets/editor-core.mjs`
 /// 取它，`node --test` 也读同一份源码，故界面、模块与服务端口径不会各说各话。
@@ -103,6 +105,19 @@ async fn font(axum::extract::Path(name): axum::extract::Path<String>) -> axum::r
     }
 }
 
+async fn theme_css() -> axum::response::Response {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        THEME_CSS,
+    )
+        .into_response()
+}
+
 /// 前端静态资源：`/assets/{name}`。
 ///
 /// 仅服务内置白名单脚本模块，未知资源一律 404。缓存用 `no-cache`（不是 `no-store`）：界面与模块
@@ -129,16 +144,24 @@ async fn asset(axum::extract::Path(name): axum::extract::Path<String>) -> axum::
         "doctor-panel.mjs" => include_str!("doctor-panel.mjs"),
         "quick-glossary.mjs" => include_str!("quick-glossary.mjs"),
         "neo-panel.mjs" => include_str!("neo-panel.mjs"),
+        "neo-summary.mjs" => include_str!("neo-summary.mjs"),
         "text-versions.mjs" => include_str!("text-versions.mjs"),
         "verification-panel.mjs" => include_str!("verification-panel.mjs"),
         "materials-collab.mjs" => include_str!("materials-collab.mjs"),
+        "materials-panel.mjs" => include_str!("materials-panel.mjs"),
         "project-usage.mjs" => include_str!("project-usage.mjs"),
         "court-overlays.mjs" => include_str!("court-overlays.mjs"),
         "glossary-inline.mjs" => include_str!("glossary-inline.mjs"),
         "subscriptions-panel.mjs" => include_str!("subscriptions-panel.mjs"),
         "notes-panel.mjs" => include_str!("notes-panel.mjs"),
         "text-import-export.mjs" => include_str!("text-import-export.mjs"),
+        "text-render.mjs" => include_str!("text-render.mjs"),
+        "text-bridges.mjs" => include_str!("text-bridges.mjs"),
+        "memory-references.mjs" => include_str!("memory-references.mjs"),
         "court-edicts.mjs" => include_str!("court-edicts.mjs"),
+        "court-halls.mjs" => include_str!("court-halls.mjs"),
+        "court-events.mjs" => include_str!("court-events.mjs"),
+        "court-actions.mjs" => include_str!("court-actions.mjs"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
@@ -456,6 +479,7 @@ fn router_for(app: AppState) -> Router {
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()
         .route("/", get(index))
+        .route("/theme.css", get(theme_css))
         .route("/login", post(login))
         .route("/fonts/{name}", get(font))
         .nest("/assets", assets)

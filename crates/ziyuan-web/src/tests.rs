@@ -282,11 +282,16 @@ fn subscriptions_frontend_contract() {
         "min=\"15\"",
         "for=\"subscription-input\"",
         "for=\"subscription-interval\"",
-        "body.viewer .write",
-        "overflow-wrap: anywhere",
+        "href=\"/theme.css\"",
         "import(\"/assets/subscriptions-panel.mjs\")",
     ] {
         assert!(INDEX_HTML.contains(expected), "missing {expected}");
+    }
+    for css_expected in ["body.viewer .write", "overflow-wrap: anywhere"] {
+        assert!(
+            crate::THEME_CSS.contains(css_expected),
+            "missing in theme.css: {css_expected}"
+        );
     }
     let subscriptions_src = include_str!("subscriptions-panel.mjs");
     for expected in [
@@ -2455,21 +2460,47 @@ async fn resume_failed_api_reissues_failed_task_blocks_viewer_and_rejects_comple
 #[tokio::test(flavor = "multi_thread")]
 async fn neo_panel_asset_and_classical_theme_contract() {
     for expected in [
+        "href=\"/theme.css\"",
         "id=\"neo-mode-btn\"",
         "class=\"switch-toggle pivotal-switch\"",
-        "body.pivotal-mode",
         "id=\"hall-neo\"",
         "id=\"neo-panel-root\"",
         "data-theme=\"xiangzhi\"",
-        "[data-theme=\"xiangzhi\"]",
         "data-theme=\"ye\"",
-        "[data-theme=\"ye\"]",
-        "body.neo-wusilan",
         "import(\"/assets/neo-panel.mjs\")",
+        "import(\"/assets/court-halls.mjs\")",
+        "import(\"/assets/court-events.mjs\")",
         "垂拱枢机",
     ] {
         assert!(INDEX_HTML.contains(expected), "missing {expected}");
     }
+    for css_expected in [
+        "body.pivotal-mode",
+        "[data-theme=\"xiangzhi\"]",
+        "[data-theme=\"ye\"]",
+        "body.neo-wusilan",
+    ] {
+        assert!(
+            crate::THEME_CSS.contains(css_expected),
+            "missing in theme.css: {css_expected}"
+        );
+    }
+    let css_resp = super::theme_css().await;
+    assert_eq!(css_resp.status(), axum::http::StatusCode::OK);
+    assert_eq!(
+        css_resp
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/css; charset=utf-8")
+    );
+    let css_bytes = axum::body::to_bytes(css_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(css_bytes.to_vec()).unwrap(),
+        crate::THEME_CSS
+    );
     assert!(!INDEX_HTML.contains("id=\"hall-nav-neo\""));
     assert!(!INDEX_HTML.contains("新政 · Neo 枢机"));
 
@@ -2487,10 +2518,12 @@ async fn neo_panel_asset_and_classical_theme_contract() {
     let body = String::from_utf8(bytes.to_vec()).unwrap();
     assert_eq!(body, include_str!("neo-panel.mjs"));
     assert!(body.contains("renderNeoPanel"));
-    assert!(body.contains("宣和缃帙"));
-    assert!(body.contains("玄夜秉烛"));
+    let neo_summary_src = include_str!("neo-summary.mjs");
+    assert!(neo_summary_src.contains("宣和缃帙"));
+    assert!(neo_summary_src.contains("玄夜秉烛"));
 
     for (name, expected_src) in [
+        ("neo-summary.mjs", include_str!("neo-summary.mjs")),
         ("court-overlays.mjs", include_str!("court-overlays.mjs")),
         ("glossary-inline.mjs", include_str!("glossary-inline.mjs")),
         (
@@ -2502,16 +2535,37 @@ async fn neo_panel_asset_and_classical_theme_contract() {
             "text-import-export.mjs",
             include_str!("text-import-export.mjs"),
         ),
+        ("court-edicts.mjs", include_str!("court-edicts.mjs")),
+        ("court-halls.mjs", include_str!("court-halls.mjs")),
+        ("court-events.mjs", include_str!("court-events.mjs")),
+        ("court-actions.mjs", include_str!("court-actions.mjs")),
+        (
+            "memory-references.mjs",
+            include_str!("memory-references.mjs"),
+        ),
+        ("materials-panel.mjs", include_str!("materials-panel.mjs")),
+        ("text-render.mjs", include_str!("text-render.mjs")),
+        ("text-bridges.mjs", include_str!("text-bridges.mjs")),
     ] {
         let resp = super::asset(axum::extract::Path(name.into())).await;
         assert_eq!(resp.status(), axum::http::StatusCode::OK, "{name}");
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(
-            String::from_utf8(bytes.to_vec()).unwrap(),
-            expected_src,
-            "{name}"
-        );
+        assert_eq!(String::from_utf8(bytes.to_vec()).unwrap(), expected_src);
+    }
+    for (name, src) in [
+        ("court-halls.mjs", include_str!("court-halls.mjs")),
+        ("court-events.mjs", include_str!("court-events.mjs")),
+        ("court-actions.mjs", include_str!("court-actions.mjs")),
+        (
+            "memory-references.mjs",
+            include_str!("memory-references.mjs"),
+        ),
+        ("materials-panel.mjs", include_str!("materials-panel.mjs")),
+        ("text-render.mjs", include_str!("text-render.mjs")),
+        ("text-bridges.mjs", include_str!("text-bridges.mjs")),
+    ] {
+        assert!(!src.contains("innerHTML"), "{name} must use pure DOM API");
     }
 }

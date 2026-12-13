@@ -1217,17 +1217,9 @@ fn text_frontend_contract() {
         "id=\"text-project-usage\"",
         "id=\"project-usage-run\" type=\"button\" data-view",
         "id=\"materials-proposals\"",
-        "/assets/project-usage.mjs",
-        "/assets/materials-collab.mjs",
-        "/assets/text-versions.mjs",
-        "/assets/verification-panel.mjs",
         "参考不是指令，朱批与术语优先",
-        "设为 local 或 deterministic",
         "text memory authorize",
         "duplicate_text\">重复译文",
-        "request !== memoryRequest || project !== textProjectId",
-        "esc(hit.source)",
-        "esc(hit.translation)",
         "id=\"text-card\"",
         "翰林院 · 译书",
         "id=\"text-project\"",
@@ -1237,8 +1229,6 @@ fn text_frontend_contract() {
         "id=\"text-pending\"",
         "id=\"text-materials\"",
         "id=\"text-actions\"",
-        "id=\"text-zhupi-para\"",
-        "id=\"text-zhupi-input\"",
         "id=\"note-list\"",
         "id=\"note-form\"",
         "id=\"note-search\"",
@@ -1246,37 +1236,67 @@ fn text_frontend_contract() {
         "id=\"note-submit\"",
         "id=\"note-status\"",
         "id=\"note-result\"",
-        "初译",
-        "审校",
-        "修订",
-        "逐段朱批",
-        "御览定稿",
-        "退回重修",
-        "批准上下文",
-        "data-text-action=\"${action}\"",
+        "data-text-action",
         "data-goto-task",
         "#translation/text",
         "textHash()",
         "textDrafts",
         "sessionStorage",
         "textDraftKey",
-        "ziyuan text context approve",
-        "overflow-wrap: anywhere",
-        "repeat(3, minmax(0, 1fr))",
-        "body.viewer button:not([data-view])",
-        "body.viewer input[id^=\"note-\"]:not([data-view])",
         "id=\"note-search\" data-view",
+        "import(\"/assets/text-render.mjs\")",
+        "import(\"/assets/text-bridges.mjs\")",
+        "import(\"/assets/materials-panel.mjs\")",
+        "import(\"/assets/memory-references.mjs\")",
     ] {
         assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
     }
+    let text_bridges_mod = include_str!("text-bridges.mjs");
+    for expected in [
+        "/assets/project-usage.mjs",
+        "/assets/project-qa.mjs",
+        "/assets/text-versions.mjs",
+        "/assets/verification-panel.mjs",
+        "/assets/glossary-inline.mjs",
+    ] {
+        assert!(
+            text_bridges_mod.contains(expected),
+            "missing in text-bridges.mjs: {expected}"
+        );
+    }
+    let memory_mod = include_str!("memory-references.mjs");
+    for expected in [
+        "设为 local 或 deterministic",
+        "request !== memoryRequest || project !== getProjectId()",
+        "hit.source",
+        "hit.translation",
+    ] {
+        assert!(
+            memory_mod.contains(expected),
+            "missing in memory-references.mjs: {expected}"
+        );
+    }
+    assert!(!memory_mod.contains("innerHTML"));
     let notes_mod = include_str!("notes-panel.mjs");
     assert!(notes_mod.contains("\"promote\""));
     assert!(notes_mod.contains("api(\"/notes\", body)"));
     assert!(!notes_mod.contains("innerHTML"));
     // 三栏在窄屏（390px 落在此区间）竖排；三栏对照与札记分栏都在同一处。
     // Windows 检出可能是 CRLF。
-    let html = crate::INDEX_HTML.replace("\r\n", "\n");
-    let css = html
+    let theme_css = crate::THEME_CSS.replace("\r\n", "\n");
+    for css_expected in [
+        "overflow-wrap: anywhere",
+        "repeat(3, minmax(0, 1fr))",
+        "body.viewer button:not([data-view])",
+        "body.viewer input[id^=\"note-\"]:not([data-view])",
+        ".badge.seal { white-space: normal; overflow-wrap: anywhere; }",
+    ] {
+        assert!(
+            theme_css.contains(css_expected),
+            "missing in theme.css: {css_expected}"
+        );
+    }
+    let css = theme_css
         .split("/* ---- 翰林院 · 译书")
         .nth(1)
         .expect("要有译书的样式");
@@ -1284,31 +1304,16 @@ fn text_frontend_contract() {
     assert!(css.contains(".text-compare { grid-template-columns: minmax(0, 1fr); }"));
     // 平板先把项目栏移到上方，避免三栏被挤成每行两字；术语与路径也须断行。
     assert!(css.contains(
-        "@media (max-width: 1100px) {\n    .text-layout { grid-template-columns: minmax(0, 1fr); }"
+        "@media (max-width: 1100px) {\n  .text-layout { grid-template-columns: minmax(0, 1fr); }"
     ));
     assert!(
         css.contains(
             ".text-material { font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }"
         )
     );
-    // 译书诏令的玉玺范围含 32 位项目 ID，徽章不能整行不断撑出窄屏。
-    assert!(
-        crate::INDEX_HTML.contains(".badge.seal { white-space: normal; overflow-wrap: anywhere; }")
-    );
     // 按钮与 text status 的下一步一致：定稿后不能直接初译、修订，执行中与待准奏时不再下诏或定稿。
     // 人工三种状态复用既有徽章配色，理由与提示照服务端事实写。
     for expected in [
-        "已御览定稿；要重译或修订请先退回重修",
-        "finalized: [\"translate\", \"revise\"]",
-        "running: [\"translate\", \"review\", \"revise\", \"finalize\"]",
-        "awaiting_approval: [\"translate\", \"review\", \"revise\", \"finalize\"]",
-        "awaiting_approval: \"awaiting\"",
-        "human_approved: \"awaiting\", human_finalized: \"accept\", human_stale: \"failed\"",
-        "human_finalized: [\"translate\", \"review\", \"revise\", \"finalize\"]",
-        "human_approved: [\"finalize\"]",
-        "human_stale: [\"finalize\"]",
-        "已人工定稿；要重译或修订请先退回重修",
-        "已人工准奏并落盘；请在上方人工编辑器核对后人工御览定稿",
         "import(`/assets/human-editor.mjs",
         "id=\"human-mode-bar\"",
         "id=\"human-editor-toggle\"",
@@ -1316,17 +1321,12 @@ fn text_frontend_contract() {
         "id=\"block-next\"",
         "id=\"block-nav-pos\"",
         "id=\"text-human-editor\"",
-        "import(`/assets/materials-editor.mjs",
         "id=\"text-materials-panel\"",
         "读取本地资料",
         "保存草稿",
-        "/materials/draft",
         "校验",
-        "/materials/validate",
         "复制恢复 JSON",
         "预览当前块",
-        "/materials/preview",
-        "/materials/prepare",
         "准备生产资料",
         "对比草稿与生产",
         "导出备份文件",
@@ -1335,11 +1335,7 @@ fn text_frontend_contract() {
         "向导式新建",
         "导出术语表 CSV",
         "导入术语表 CSV",
-        "/qa",
-        "第一次使用",
-        "/materials/diff",
         "materials-associations",
-        "适用（applicable）",
         "materials-restore",
         "放弃本地，载入服务器",
         "materials-save-state",
@@ -1348,19 +1344,67 @@ fn text_frontend_contract() {
         "n2b-refresh",
         "verification-reload",
         "assoc-person-ids",
-        "fillAssocDatalists",
         "刷新段旁提示",
         "materials-validate-state",
-        "人工版本失效：原文、上下文或朱批已变",
-        "case \"zhupi_changed\": return \"朱批已变\";",
-        "b.status.state.state === \"human_stale\"",
-        "尚无文本项目。点「新建项目」建一个",
         "text-new-project-dialog",
+    ] {
+        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+    }
+    let text_render_mod = include_str!("text-render.mjs");
+    for expected in [
+        "初译",
+        "审校",
+        "修订",
+        "逐段朱批",
+        "御览定稿",
+        "退回重修",
+        "批准上下文",
+        "已御览定稿；要重译或修订请先退回重修",
+        "finalized: [\"translate\", \"revise\"]",
+        "running: [\"translate\", \"review\", \"revise\", \"finalize\"]",
+        "awaiting_approval: [\"translate\", \"review\", \"revise\", \"finalize\"]",
+        "awaiting_approval: \"awaiting\"",
+        "human_approved: \"awaiting\"",
+        "human_finalized: \"accept\"",
+        "human_stale: \"failed\"",
+        "human_finalized: [\"translate\", \"review\", \"revise\", \"finalize\"]",
+        "human_approved: [\"finalize\"]",
+        "human_stale: [\"finalize\"]",
+        "已人工定稿；要重译或修订请先退回重修",
+        "已人工准奏并落盘；请在上方人工编辑器核对后人工御览定稿",
+        "人工版本失效：原文、上下文或朱批已变",
+        "case \"zhupi_changed\":",
+        "\"朱批已变\"",
+        "block.status.state.state === \"human_stale\"",
+        "尚无文本项目。点「新建项目」建一个",
         "/text/projects",
         "项目已建立。请在「导入原文」选文件、预览",
         "只作记录，不作核验",
     ] {
-        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+        assert!(
+            text_render_mod.contains(expected),
+            "missing in text-render.mjs: {expected}"
+        );
+    }
+    let materials_panel_mod = include_str!("materials-panel.mjs");
+    for expected in [
+        "import(`/assets/materials-editor.mjs",
+        "/assets/materials-collab.mjs",
+        "/materials/draft",
+        "/materials/validate",
+        "/materials/preview",
+        "/materials/prepare",
+        "/materials/diff",
+        "/qa",
+        "第一次使用",
+        "适用（applicable）",
+        "fillAssocDatalists",
+        "ziyuan text context approve",
+    ] {
+        assert!(
+            materials_panel_mod.contains(expected),
+            "missing in materials-panel.mjs: {expected}"
+        );
     }
     let import_export_mod = include_str!("text-import-export.mjs");
     for expected in [
@@ -2830,15 +2874,16 @@ async fn web_import_accepts_whole_book_txt_over_two_mib_and_rejects_above_eight_
 #[test]
 fn web_dialogs_and_materials_editor_use_theme_styles() {
     let html = crate::INDEX_HTML;
-    assert!(html.contains("#material-wizard {"));
-    assert!(html.contains("#material-wizard::backdrop {"));
-    assert!(html.contains("input:not([type]), input[type=text]"));
+    let css = crate::THEME_CSS;
+    assert!(css.contains("#material-wizard {"));
+    assert!(css.contains("#material-wizard::backdrop {"));
+    assert!(css.contains("input:not([type]), input[type=text]"));
     assert!(html.contains("type=\"text\" id=\"wizard-name\""));
     assert!(html.contains("type=\"text\" id=\"wizard-values\""));
     assert!(html.contains("type=\"text\" id=\"wizard-note\""));
-    assert!(html.contains(".materials-editor [data-role=\"tab\"][aria-selected=\"true\"]"));
-    assert!(html.contains(".records-list li.hint { list-style: none;"));
-    assert!(html.contains(".side .row + .row, #config-current + .row { margin-top: 8px; }"));
+    assert!(css.contains(".materials-editor [data-role=\"tab\"][aria-selected=\"true\"]"));
+    assert!(css.contains(".records-list li.hint { list-style: none;"));
+    assert!(css.contains(".side .row + .row, #config-current + .row { margin-top: 8px; }"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

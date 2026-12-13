@@ -464,3 +464,31 @@ export function parseSchedulePayload(nodeElements, parallelWrites) {
   });
   return parallelWrites ? { schedule, parallel_writes: true } : { schedule };
 }
+
+export function createDeltaLoader({ doc, win, api, onLoaded }) {
+  const deltaCache = {};
+  return function deltaFor(id, version, side) {
+    const bg = win.getComputedStyle(doc.body).backgroundColor.match(/\d+/g) || [255, 255, 255];
+    const light = bg.slice(0, 3).reduce((a, b) => a + Number(b), 0) > 382;
+    const host = doc.querySelector(".changes pre.diff");
+    const ctx = doc.createElement("canvas").getContext("2d");
+    ctx.font = `12.5px ${win.getComputedStyle(doc.documentElement).getPropertyValue("--mono")}`;
+    const columns = host ? Math.floor((host.clientWidth - 24) / ctx.measureText("0").width / 10) * 10 : 0;
+    const width = Math.max(40, columns || (side ? 160 : 120));
+    const theme = doc.documentElement.dataset.theme || "tianqing";
+    const deltaTheme = ["tianqing", "qinglv", "mo"].includes(theme) ? theme : "tianqing";
+    const key = `${id}|${version}|${side}|${light}|${width}|${deltaTheme}`;
+    if (!deltaCache[key]) {
+      deltaCache[key] = { loading: true };
+      api(`/tasks/${id}/changes/delta?side=${side ? 1 : 0}&light=${light ? 1 : 0}&width=${width}&theme=${encodeURIComponent(deltaTheme)}`)
+        .then((r) => {
+          const hunks = {};
+          r.files.forEach((f) => f.hunks.forEach((h) => { hunks[h.number] = h; }));
+          deltaCache[key] = r.version === version ? { hunks } : { error: "改动已变，请刷新" };
+        })
+        .catch((e) => { deltaCache[key] = { error: e.message }; })
+        .finally(onLoaded);
+    }
+    return deltaCache[key];
+  };
+}

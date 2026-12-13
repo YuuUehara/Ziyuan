@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.51.0 — 2026-12-13
+
+- **Web「奉天门」深度模块化瘦身与「宋韵五境」实机浏览器巡检润色（零新增事件与玉玺代码）**：
+  - **独立公开主题样式表 `/theme.css`（[theme.css](crates/ziyuan-web/src/theme.css)）**：将 [index.html](crates/ziyuan-web/src/index.html) 内嵌的 1,358 行「宋韵五境」与「宋刻乌丝栏」CSS 抽离为独立内嵌静态样式表并经公开路由 `GET /theme.css`（`text/css; charset=utf-8`，`Cache-Control: no-cache`）提供，确保未登录遮罩与登录页首屏即具完整古典视觉与字距体系。
+  - **8 个前端纯 DOM ES 模块抽离与单测全覆盖**：将 `neo-panel.mjs` 的数据汇总与主题配置拆入 [neo-summary.mjs](crates/ziyuan-web/src/neo-summary.mjs)；并从 `index.html` 抽离华盖／文华／武英／起居渲染 [court-halls.mjs](crates/ziyuan-web/src/court-halls.mjs)、全部表单与按钮委派 [court-actions.mjs](crates/ziyuan-web/src/court-actions.mjs)、SSE 实时推送与工具轨迹 [court-events.mjs](crates/ziyuan-web/src/court-events.mjs)、译文记忆与显式参考外发控制 [memory-references.mjs](crates/ziyuan-web/src/memory-references.mjs)、本地资料工具栏与块级协作 [materials-panel.mjs](crates/ziyuan-web/src/materials-panel.mjs)、译书工作台渲染与新建项目弹窗 [text-render.mjs](crates/ziyuan-web/src/text-render.mjs) 以及译书子面板桥接 [text-bridges.mjs](crates/ziyuan-web/src/text-bridges.mjs)。全部新增模块严守纯 DOM API（`createElement` / `textContent`，禁止 HTML 字符串拼接），`index.html` 由 5,239 行压至 **1,979 行**（缩减 62.2%），配齐同名 `*.test.mjs` 与 `index.html` 顶层 VM 启动及桥接标识符防回归单测（`node --test` 增至 **196** 条）。
+  - **实机浏览器「宋韵五境」巡检与细节修缮**：于本地临时演示工作区启动 `ziyuan serve` 实机浏览器巡检五境（汝窑天青、墨分五色、青绿山水、宣和缃帙、玄夜秉烛）与宋刻乌丝栏、垂拱枢机、脉案自检浮层、`Ctrl+K` 指令面板及翰林院译书工作台，捕获并修复经典脚本启动顺序与 `statusLabel` 桥接缺失、将未登录前的 `ensureCourtOverlays()` 延迟至鉴权通过后避免多余 `401`、调和「玄夜秉烛」暗色模式下译书工作区与资料页签激活态（改用语义变量暗色浮起高亮而非刺眼浅底）、收紧文华殿百官表单元格留白、修正暗色模式下 `.neo-swatch` 边框变量及空人物时临时关联下拉框单行紧凑高度。
+- 登记次版本 `1.51.0`（序号 90，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [体系结构](docs/architecture.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.51.0 验收记录](docs/acceptance/1.51.0.md)。
+
 ## 1.50.0 — 2026-12-13
 
 - **工部编程 Agent 混合代码检索、批量只读上下文、多语种符号扩展与优先级感知上下文裁剪（零新增事件与玉玺代码）**：

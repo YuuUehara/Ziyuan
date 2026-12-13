@@ -19,7 +19,9 @@ test("entry exports the same mount and model used by the page", () => {
 });
 test("page imports the actual editor, uses a persistent host and retains API conflict bodies", async () => {
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
+  const css=await readFile(new URL("./theme.css",import.meta.url),"utf8");
   const importExport=await readFile(new URL("./text-import-export.mjs",import.meta.url),"utf8");
+  assert.match(html,/href="\/theme\.css"/);
   assert.match(html,/import\(`\/assets\/human-editor\.mjs/);
   assert.match(html,/import\("\/assets\/text-import-export\.mjs"\)/);
   assert.ok(!html.includes('<script type="module">'), "page script must stay classic so a failed module load cannot break login");
@@ -27,7 +29,7 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.match(html,/id="text-model-drawer"/);
   assert.match(html,/<summary>逐段勘校（六事核对、审校参考与词证登记）<\/summary>/);
   assert.ok(!html.includes("<summary>展开逐段勘校"), "collapsible summary should not include redundant 展开 prefix");
-  assert.match(html,/\.human-mark-tools\s*\{/);
+  assert.match(css,/\.human-mark-tools\s*\{/);
   assert.match(html,/error\.body = data/);
   assert.match(html,/error\.current = data\.current/);
   assert.ok(!html.includes("Web 尚未开放人工"));
@@ -41,14 +43,14 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.ok(!html.includes("格式与编排不影响原件"));
   assert.ok(!importExport.includes("格式与编排不影响原件"));
   assert.match(html,/id="materials-approve-context"/);
-  assert.match(html,/\.human-target-col\s*\{/);
-  assert.match(html,/\.human-target-extras\s*\{/);
-  assert.ok(!html.includes("margin: 6px 0 34px"), "source/target alignment must use grid row separation, not a hardcoded 34px margin");
+  assert.match(css,/\.human-target-col\s*\{/);
+  assert.match(css,/\.human-target-extras\s*\{/);
+  assert.ok(!css.includes("margin: 6px 0 34px"), "source/target alignment must use grid row separation, not a hardcoded 34px margin");
   assert.match(importExport,/data-import-remove="/);
   assert.match(html,/id="text-project-qa"/);
   assert.match(html,/id="project-qa-run"/);
   assert.match(html,/enableTmSuggest:\s*true/);
-  assert.match(html,/\.human-tm-suggest\s*\{/);
+  assert.match(css,/\.human-tm-suggest\s*\{/);
 });
 test("whole draft limits include readings and every paragraph", () => {
   const paragraphs = ["a", "b"].map((id) => ({ id, text: "字", marks: Array.from({ length: 2049 }, () => ({start:0,end:1,kind:"strong"})) }));
