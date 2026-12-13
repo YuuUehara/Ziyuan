@@ -673,76 +673,36 @@
 
 <script>
 "use strict";
-// 令牌由服务器种在 HttpOnly Cookie 中，页面脚本不经手。
+// 令牌由服务器种在 HttpOnly Cookie 中，页面脚本不经手；主脚本保持 classic 模式，确保模块加载异常时不阻断登录。
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmt = (n) => Number(n).toLocaleString("zh-CN");
+const TOOLS = ["read_file", "search_code", "write_file", "run_tests"];
+const HALLS = ["neo", "translation", "fengtian", "huagai", "wenhua", "wuying", "qiju"];
 
 let state = null;
-const streams = {};   // 诏令 ID → 执行中流式文本
-const activeTools = {}; // 诏令 ID → 当前正在执行的工具描述
-const toolHistory = {}; // 诏令 ID → [{ step, phase, tool, summary, ok, duration_ms }]
-let palaceLive = null;  // 殿试进行中已推送的答卷
-const debating = {};  // 诏令 ID → 廷议进行中已推送的发言
-// 改动的视图（统一/左右）与渲染（内置/git-delta），记在本机。
-const diffPrefs = (() => { try { return { layout: "unified", engine: "builtin", ...JSON.parse(localStorage.getItem("ziyuan-diff") || "{}") }; } catch { return { layout: "unified", engine: "builtin" }; } })();
-// git-delta 渲染加载器委托给 /assets/court-edicts.mjs。
-let deltaLoader = null;
-function deltaFor(id, version, side) {
-  if (!deltaLoader && courtEdictsMod?.createDeltaLoader) {
-    deltaLoader = courtEdictsMod.createDeltaLoader({
-      doc: document,
-      win: window,
-      api,
-      onLoaded: () => preserve(render),
-    });
-  }
-  return deltaLoader ? deltaLoader(id, version, side) : { loading: true };
-}
+let showAll = false;
+let hall = "fengtian";
+let previousClassicHall = "fengtian";
+const streams = {};
+const activeTools = {};
+const toolHistory = {};
+let palaceLive = null;
+const debating = {};
+const diffPrefs = (() => {
+  try { return { layout: "unified", engine: "builtin", ...JSON.parse(localStorage.getItem("ziyuan-diff") || "{}") }; }
+  catch { return { layout: "unified", engine: "builtin" }; }
+})();
 
-let translationWorkspace = null;
-let translationRoutes = null;
-let textLocation = (id) => String(id ?? "");
-function selectWorkspaceTab(panel) {
-  translationWorkspace?.select(panel);
-  if (panel === "materials") ensureMaterialsLoaded();
-}
-let importDecoderPromise = null;
-async function decodeImportedText(buffer, label = "文件", sourceLanguage = null) {
-  if (!importDecoderPromise) importDecoderPromise = import(`/assets/import-decoder.mjs`);
-  const mod = await importDecoderPromise;
-  return mod.decodeImportedText(buffer, label, sourceLanguage);
-}
-let textModulesPromise = null;
-function ensureTextModules() {
-  if (textModulesPromise) return textModulesPromise;
-  textModulesPromise = Promise.all([
-    import("./assets/translation-workspace.mjs").then(({ mountWorkspace, parseTextRoute, textRoute, textLocation: locationLabel }) => {
-      textLocation = locationLabel;
-      translationRoutes = { parseTextRoute, textRoute };
-      translationWorkspace = mountWorkspace($("text-card"));
-      translationWorkspace.update({ project: textProjectId, hasSource: !!textProject?.outline?.some((c) => c.blocks.length) });
-      renderText();
-    }),
-    import("./assets/continuity.mjs").then(({ mount }) => mount({
-      api,
-      getSelection: () => ({ project: textProjectId, block: textBlockId, paragraph: textPicked, sourceLanguage: textProject?.project?.source_language || null }),
-      getChapters: () => (textProject?.outline || []).map((c) => ({ id: c.chapter, title: c.title || textLocation(c.chapter) })),
-      refresh: () => loadTextProject(),
-      navigate: navigateToParagraph,
-      isViewer: () => !state || !!state.viewer,
-    })),
-    ensureTextRenderModule(),
-    ensureTextBridges(),
-    ensureMaterialsPanel(),
-    ensureMemoryReferences(),
-  ]).catch((e) => {
-    textModulesPromise = null;
-    console.error(e);
-  });
-  return textModulesPromise;
-}
+let courtEdictsMod = null, courtEdictsPromise = null;
+let courtHallsMod = null, courtHallsPromise = null;
+let courtShellCtrl = null, courtShellPromise = null;
+let courtActionsCtrl = null, courtActionsPromise = null;
+let courtOverlaysCtrl = null, courtOverlaysPromise = null;
+let textCtrl = null, textCtrlPromise = null;
+let subscriptionsCtrl = null, subscriptionsPromise = null;
+let toastTimer;
 
 async function api(path, body) {
   const response = await fetch("api" + path, {
@@ -773,39 +733,12 @@ async function api(path, body) {
   return data;
 }
 
-// 服务端按各诏令实际所用模型估算的花费（高峰、未命中缓存价，为估算上限）；查不到单价时为 null。
-function cost(text) {
-  return text ? `（${esc(text)}）` : "";
-}
-
-let courtHallsMod = null;
-let courtHallsPromise = null;
-function ensureCourtHallsModule() {
-  if (courtHallsMod) return Promise.resolve(courtHallsMod);
-  if (!courtHallsPromise) {
-    courtHallsPromise = import("/assets/court-halls.mjs").then((m) => {
-      courtHallsMod = m;
-      return m;
-    }).catch((e) => {
-      courtHallsPromise = null;
-      throw e;
-    });
-  }
-  return courtHallsPromise;
-}
-
-function renderOfficeConfig(s) {
-  if (courtHallsMod) courtHallsMod.renderOfficeConfigPanel(document, $, s, fmt);
-  else ensureCourtHallsModule().then((m) => m.renderOfficeConfigPanel(document, $, s, fmt)).catch(() => {});
-}
-
 function chronicle(note) {
   if (!note) return;
   $("chronicle-text").textContent = note;
   $("chronicle").hidden = false;
 }
 
-let toastTimer;
 function toast(message, error = false) {
   const el = $("toast");
   el.textContent = message;
@@ -825,826 +758,95 @@ async function act(promise, success) {
   }
 }
 
-// 重新渲染时保留正在输入的内容与焦点。
-function preserve(render) {
+function preserve(renderFn) {
   const kept = {};
   document.querySelectorAll("[data-keep]").forEach((el) => {
     kept[el.id] = el.type === "checkbox" ? el.checked : el.value;
   });
   const focused = document.activeElement && document.activeElement.id;
-  render();
+  renderFn();
   for (const [id, value] of Object.entries(kept)) {
     const el = $(id);
     if (!el) continue;
     if (el.type === "checkbox") el.checked = value;
-    // 下拉框只恢复仍存在的选项，否则保持默认首项。
     else if (el.tagName !== "SELECT" || [...el.options].some((o) => o.value === value)) el.value = value;
   }
   if (focused && $(focused)) $(focused).focus();
 }
 
-// ---- 奉天殿：诏令卡片、逐段 diff 与排程表单已抽离至 /assets/court-edicts.mjs ----
-let courtEdictsMod = null;
-let courtEdictsPromise = null;
 function ensureCourtEdictsModule() {
   if (courtEdictsMod) return Promise.resolve(courtEdictsMod);
   if (!courtEdictsPromise) {
     courtEdictsPromise = import("/assets/court-edicts.mjs").then((m) => {
       courtEdictsMod = m;
+      courtShellCtrl?.syncEdictsMod(m);
       return m;
-    }).catch((e) => {
-      courtEdictsPromise = null;
-      throw e;
-    });
+    }).catch((e) => { courtEdictsPromise = null; throw e; });
   }
   return courtEdictsPromise;
 }
 
-const needsEmperor = (t) => courtEdictsMod
-  ? courtEdictsMod.needsEmperor(t, state)
-  : !!(t.needs_approval || (t.status === "completed" && !t.review && !state?.retreat) || (t.changes && t.changes.state === "proposed" && t.status === "completed"));
-const statusLabel = (s) => (courtEdictsMod ? courtEdictsMod.statusLabel(s) : String(s ?? ""));
-
-let filter = "all";
-let selected = null;   // 诏令 ID；"new" 为下诏
-
-function renderEdicts(tasks) {
-  if (!courtEdictsMod) {
-    ensureCourtEdictsModule().then(() => { if (state) preserve(render); }).catch(() => {});
-    return;
-  }
-  const { EDICT_FILTERS, taskRow, taskHtml } = courtEdictsMod;
-  const counts = Object.fromEntries(EDICT_FILTERS.map(([code, , test]) => [code, tasks.filter((t) => test(t, state)).length]));
-  $("filters").innerHTML = EDICT_FILTERS.map(([code, label]) =>
-    `<button class="small${code === filter ? " current" : ""}" data-filter="${code}" data-view>${label} <span>${counts[code]}</span></button>`).join("");
-  const shown = tasks.filter((t) => EDICT_FILTERS.find(([code]) => code === filter)[2](t, state));
-  if (selected !== "new" && !tasks.some((t) => String(t.id) === String(selected))) {
-    const next = tasks.find(needsEmperor) || tasks[0];
-    selected = next ? next.id : state.viewer ? null : "new";
-  }
-  $("tasks").innerHTML = shown.length ? shown.map((t) => taskRow(t, { selected, state })).join("")
-    : `<li class="empty">${tasks.length ? "此类无诏令" : "尚无诏令"}</li>`;
-  $("edict-sheet").hidden = selected !== "new";
-  $("edict-close").hidden = !tasks.length;
-  const t = tasks.find((x) => String(x.id) === String(selected));
-  const previousReferences = $("task-reference-snapshot");
-  $("task-detail").innerHTML = t
-    ? taskHtml(t, { state, streams, activeTools, toolHistory, debating, diffPrefs, deltaFor })
-    : selected === "new" ? "" : `<div class="empty">尚无诏令。</div>`;
-  if (t) {
-    if (previousReferences?.dataset.task === String(t.id)) $("task-detail").append(previousReferences);
-    else $("task-detail").insertAdjacentHTML("beforeend", `<div class="reference-snapshot" id="task-reference-snapshot" data-task="${esc(t.id)}"></div>`);
-    loadTaskReferences(t.id);
-  }
-  $("hall-badge-fengtian").hidden = !counts.attention;
-  $("hall-badge-fengtian").textContent = counts.attention;
-}
-
-function select(id) {
-  selected = id;
-  preserve(render);
-}
-$("tasks").addEventListener("click", (event) => {
-  const row = event.target.closest("[data-select]");
-  if (row) select(row.dataset.select);
-});
-$("tasks").addEventListener("keydown", (event) => {
-  const row = event.target.closest("[data-select]");
-  if (!row) return;
-  const sibling = event.key === "ArrowDown" ? row.nextElementSibling : event.key === "ArrowUp" ? row.previousElementSibling : null;
-  if (event.key === "Enter") select(row.dataset.select);
-  else if (sibling && sibling.dataset.select) {
-    event.preventDefault();
-    select(sibling.dataset.select);
-    $("tasks").querySelector(`[data-select="${sibling.dataset.select}"]`)?.focus();
-  }
-});
-$("filters").addEventListener("click", (event) => {
-  const b = event.target.closest("[data-filter]");
-  if (b) { filter = b.dataset.filter; preserve(render); }
-});
-$("edict-new").addEventListener("click", () => { select("new"); $("edict-text").focus(); });
-$("edict-close").addEventListener("click", () => { selected = null; preserve(render); });
-
-// ---- 翰林院 · 译书：项目 → 章 → 块，三栏对照，逐段朱批与御笔札记 ----
-// 项目、材料与札记不依赖朝廷；块进度与待准修订由服务端回放事件簿得出，未建朝时为空。
-let textProjects = null;   // GET /text
-let textProject = null;    // GET /text/<项目>
-let textBlock = null;      // GET /text/<项目>/blocks/<块>
-let textProjectId = null;
-let textBlockId = null;
-let textPicked = null;     // 选中的段：朱批与札记都以它为准
-let textError = null;
-let textBusy = false;
-let textLoaded = false;
-// 编辑器模块与 API 同一把令牌：等已打开一块（必已登录）才按需加载，失败不拖垮整页，下次换查询串重试。
-let humanEditor = null, humanEditorLoading = null, humanEditorAttempt = 0;
-async function navigateToParagraph(anchor) {
-  if (!anchor) return;
-  selectWorkspaceTab("draft");
-  if (anchor.block && anchor.block !== textBlockId) {
-    textBlockId = anchor.block;
-    invalidateReferences(true);
-    textPicked = anchor.paragraph || null;
-    history.replaceState(null, "", textHash());
-    await loadTextBlock();
-  } else if (anchor.paragraph) {
-    textPick(anchor.paragraph);
-  }
-  const preferHuman = anchor.kind === "draft" || (!["translation", "history", "model"].includes(anchor.kind) && humanEditorEnabled());
-  if (preferHuman) {
-    setHumanEditorEnabled(true, anchor.kind === "draft");
-    await loadHumanEditor();
-    const paraNode = anchor.paragraph && document.querySelector('[data-human-para="' + CSS.escape(anchor.paragraph) + '"]');
-    (paraNode || document.querySelector("#text-human-editor"))?.scrollIntoView({ block: "center" });
-    paraNode?.querySelector("textarea")?.focus?.();
-  } else {
-    const drawer = $("text-model-drawer");
-    if (drawer) drawer.open = true;
-    const paraNode = anchor.paragraph && document.querySelector('[data-text-para="' + CSS.escape(anchor.paragraph) + '"]');
-    (paraNode || drawer || document.querySelector("#human-mode-bar"))?.scrollIntoView({ block: "center" });
-  }
-}
-function loadHumanEditor() {
-  if (humanEditor) return Promise.resolve(humanEditor);
-  if (humanEditorLoading) return humanEditorLoading;
-  const attempt = humanEditorAttempt++;
-  humanEditorLoading = import(`/assets/human-editor.mjs${attempt ? `?retry=${attempt}` : ""}`).then((m) => {
-    humanEditor = m.mountHumanEditor($("text-human-editor"), {
-      api,
-      isViewer: () => !state || !!state.viewer,
-      enableTmSuggest: true,
-      onNext: (block) => selectTextBlock(block),
-      onChanged: (project, block) => {
-        if (project === textProjectId && block === textBlockId) loadTextProject();
-        if (project === textProjectId && block === textBlockId) loadTextVersions();
-      },
-    });
-    renderHumanEditor();
-    renderMaterialsAssociations();
-  }, (e) => {
-    $("text-human-editor").textContent = "人工编辑器加载失败（" + e.message + "）；刷新页面或重新选块后重试。";
-  }).finally(() => { humanEditorLoading = null; });
-  return humanEditorLoading;
-}
-let verificationView = null;
-let textBridgesCtrl = null;
-let textBridgesPromise = null;
-function humanEditorEnabled() {
-  if (textBridgesCtrl) return textBridgesCtrl.humanEditorEnabled();
-  try { return localStorage.getItem("ziyuan-human-editor-enabled") !== "0"; } catch { return true; }
-}
-function updateHumanModeBar() {
-  textBridgesCtrl?.updateHumanModeBar({ hasDirty: !!humanEditor?.hasDirty?.(), project: textProject });
-}
-function setHumanEditorEnabled(on, persist = true) {
-  if (textBridgesCtrl) textBridgesCtrl.setHumanEditorEnabled(on, persist, { hasDirty: !!humanEditor?.hasDirty?.(), project: textProject });
-  else if (persist) { try { localStorage.setItem("ziyuan-human-editor-enabled", on ? "1" : "0"); } catch {} }
-  if (on && textBlock) renderHumanEditor();
-}
-if ($("text-model-drawer")) $("text-model-drawer").open = !humanEditorEnabled();
-$("human-editor-toggle")?.addEventListener("change", (event) => setHumanEditorEnabled(event.target.checked, true));
-function stepTextBlock(delta) {
-  const allBlocks = (textProject?.outline || []).flatMap((c) => c.blocks || []);
-  const idx = textBlockId ? allBlocks.indexOf(textBlockId) : -1;
-  if (idx + delta >= 0 && idx + delta < allBlocks.length) selectTextBlock(allBlocks[idx + delta]);
-}
-$("block-prev")?.addEventListener("click", () => stepTextBlock(-1));
-$("block-next")?.addEventListener("click", () => stepTextBlock(1));
-function renderHumanEditor() {
-  updateHumanModeBar();
-  const b = textBlock;
-  const glossaryEntries = textBridgesCtrl
-    ? textBridgesCtrl.getInlineGlossaryForProject(textProjectId)
-    : (textProjectId && ensureTextBridges().then((c) => c?.getInlineGlossaryForProject(textProjectId)), []);
-  const context = b && b.project === textProjectId && b.block === textBlockId
-    ? {
-        project: textProjectId,
-        block: textBlockId,
-        source: b.source?.paragraphs || [],
-        glossaryEntries,
-      }
-    : null;
-  if (humanEditor) humanEditor.update(context);
-  else if (context) loadHumanEditor();
-}
-// ---- 本地资料面板与块级协作（/assets/materials-panel.mjs） ----
-let materialsPanelCtrl = null;
-let materialsPanelPromise = null;
-function ensureMaterialsPanel() {
-  if (materialsPanelCtrl) return Promise.resolve(materialsPanelCtrl);
-  if (!materialsPanelPromise) {
-    materialsPanelPromise = import("/assets/materials-panel.mjs").then(({ mountMaterialsPanel }) => {
-      materialsPanelCtrl = mountMaterialsPanel({
-        doc: document,
-        win: window,
-        getById: $,
-        api,
-        isAuthed: () => !!state,
-        isViewer: () => !state || !!state.viewer,
-        getProjectId: () => textProjectId,
-        getProject: () => textProject,
-        getBlockId: () => textBlockId,
-        getBlock: () => textBlock,
-        getPickedParagraph: () => textPicked,
-        formatLocation: (id, local) => textLocation(id, local),
-        decodeImportedText,
-        onNavigate: (anchor) => navigateToParagraph(anchor),
-        onInlineGlossary: (project, material) => ensureTextBridges().then((c) => c?.refreshInlineGlossaryFromMaterial(project, material)),
-        onReloadProject: () => loadTextProject(),
-      });
-      return materialsPanelCtrl;
-    }).catch((err) => {
-      materialsPanelPromise = null;
-      console.error(err);
-      return null;
-    });
-  }
-  return materialsPanelPromise;
-}
-function ensureMaterialsLoaded() {
-  if (materialsPanelCtrl) materialsPanelCtrl.ensureMaterialsLoaded();
-  else ensureMaterialsPanel().then((c) => c?.ensureMaterialsLoaded());
-}
-function renderMaterialsAssociations() {
-  if (materialsPanelCtrl) materialsPanelCtrl.renderMaterialsAssociations();
-}
-function renderN2bHints() {
-  if (materialsPanelCtrl) materialsPanelCtrl.renderN2bHints();
-  else if (textProjectId && textBlockId) ensureMaterialsPanel().then((c) => c?.renderN2bHints());
-}
-function readMaterialsAssociations() {
-  return materialsPanelCtrl ? materialsPanelCtrl.readMaterialsAssociations() : [];
-}
-function materialAdvice(message) {
-  return materialsPanelCtrl ? materialsPanelCtrl.materialAdvice(message) : String(message || "");
-}
-// ---- 译书子面板桥接（/assets/text-bridges.mjs：整书质检、度支账本、六事勘校、译稿版本与内联术语） ----
-function ensureTextBridges() {
-  if (textBridgesCtrl) return Promise.resolve(textBridgesCtrl);
-  if (!textBridgesPromise) {
-    textBridgesPromise = import("/assets/text-bridges.mjs").then(({ mountTextBridges }) => {
-      textBridgesCtrl = mountTextBridges({
-        doc: document,
-        win: window,
-        $,
-        api,
-        toast,
-        isAuthed: () => !!state,
-        isViewer: () => !state || !!state.viewer,
-        getProjectId: () => textProjectId,
-        getProject: () => textProject,
-        getBlockId: () => textBlockId,
-        getBlock: () => textBlock,
-        getHall: () => hall,
-        formatLocation: (id, isParagraph) => textLocation(id, isParagraph),
-        formatAdvice: (msg) => materialAdvice(msg),
-        readAssociations: () => readMaterialsAssociations(),
-        selectWorkspaceTab,
-        selectTextBlock,
-        navigateToParagraph,
-        gotoTask,
-        onBatchIssued: () => loadTextProject(),
-        onRenderNeoView: () => { if (typeof renderNeoView === "function") renderNeoView(); },
-        onInlineGlossaryUpdated: (project) => {
-          if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
-        },
-        onVerificationViewChange: (v) => { verificationView = v; },
-      });
-      updateHumanModeBar();
-      return textBridgesCtrl;
-    }).catch((err) => {
-      textBridgesPromise = null;
-      console.error(err);
-      return null;
-    });
-  }
-  return textBridgesPromise;
-}
-function resetProjectQa(projectId) {
-  if (textBridgesCtrl) textBridgesCtrl.resetProjectQa(projectId);
-  else ensureTextBridges().then((c) => c?.resetProjectQa(projectId));
-}
-async function runProjectQaReport() {
-  const c = await ensureTextBridges();
-  if (c) await c.runProjectQaReport();
-}
-function resetProjectUsage(projectId) {
-  if (textBridgesCtrl) textBridgesCtrl.resetProjectUsage(projectId);
-  else ensureTextBridges().then((c) => c?.resetProjectUsage(projectId));
-}
-async function runProjectUsageReport() {
-  const c = await ensureTextBridges();
-  if (c) await c.runProjectUsageReport();
-}
-async function loadVerification() {
-  const c = await ensureTextBridges();
-  if (c) await c.loadVerification();
-}
-function renderVerification() {
-  if (textBridgesCtrl) textBridgesCtrl.renderVerification();
-  else if (textProjectId && textBlockId) ensureTextBridges().then((c) => c?.renderVerification());
-}
-async function loadTextVersions() {
-  const c = await ensureTextBridges();
-  if (c) await c.loadTextVersions();
-}
-window.addEventListener("beforeunload", (event) => {
-  if (humanEditor && humanEditor.hasDirty()) { event.preventDefault(); event.returnValue = ""; }
-});
-let textImportExportCtrl = null;
-let textImportExportPromise = null;
-function ensureTextImportExport() {
-  if (textImportExportCtrl) return Promise.resolve(textImportExportCtrl);
-  if (!textImportExportPromise) {
-    textImportExportPromise = import("/assets/text-import-export.mjs").then((m) => {
-      textImportExportCtrl = m.mountTextImportExport({
-        doc: document,
-        api,
-        isAuthed: () => !!state,
-        isViewer: () => !state || !!state.viewer,
-        getProjectId: () => textProjectId,
-        getProject: () => textProject,
-        formatLocation: (id) => textLocation(id),
-        decodeImportedText,
-        onImported: () => loadText(),
-      });
-      return textImportExportCtrl;
-    });
-  }
-  return textImportExportPromise;
-}
-function renderExport() {
-  if (textImportExportCtrl) textImportExportCtrl.renderExport();
-  else ensureTextImportExport().then((c) => c.renderExport());
-}
-function renderImport() {
-  if (textImportExportCtrl) textImportExportCtrl.renderImport();
-  else ensureTextImportExport().then((c) => c.renderImport());
-}
-// ---- 译书工作台渲染与新建项目弹窗（/assets/text-render.mjs） ----
-let textRenderMod = null;
-let textRenderPromise = null;
-let newProjectDialogBound = false;
-function ensureTextRenderModule() {
-  if (textRenderMod) return Promise.resolve(textRenderMod);
-  if (!textRenderPromise) {
-    textRenderPromise = import("/assets/text-render.mjs").then((m) => {
-      textRenderMod = m;
-      if (!newProjectDialogBound) {
-        newProjectDialogBound = true;
-        m.mountNewProjectDialog({
-          $,
-          api,
-          isViewer: () => !state || !!state.viewer,
-          onCreated: async (created) => {
-            textProjectId = created.id;
-            textBlockId = null;
-            textProject = null;
-            textBlock = null;
-            history.replaceState(null, "", textHash());
-            await loadText();
-          },
-        });
-      }
+function ensureCourtHallsModule() {
+  if (courtHallsMod) return Promise.resolve(courtHallsMod);
+  if (!courtHallsPromise) {
+    courtHallsPromise = import("/assets/court-halls.mjs").then((m) => {
+      courtHallsMod = m;
+      courtShellCtrl?.syncHallsMod(m);
       return m;
-    }).catch((err) => {
-      textRenderPromise = null;
-      console.error(err);
-      return null;
-    });
+    }).catch((e) => { courtHallsPromise = null; throw e; });
   }
-  return textRenderPromise;
-}
-// 「项目/块/段」→ 未保存的朱批：重绘、刷新与关页都不丢（只在本标签页，存 sessionStorage）。
-const textDrafts = (() => {
-  try { return JSON.parse(sessionStorage.getItem("ziyuan-text-drafts") || "{}"); } catch { return {}; }
-})();
-function textDraftKey(paragraph) {
-  return `${textProjectId}/${textBlockId}/${paragraph || ""}`;
-}
-function textDraftSave() {
-  try { sessionStorage.setItem("ziyuan-text-drafts", JSON.stringify(textDrafts)); } catch {}
+  return courtHallsPromise;
 }
 
-// 地址栏记下所在的项目与块，刷新或书签都能回到原处。
-function textSelection() {
-  if (translationRoutes) return translationRoutes.parseTextRoute(location.hash);
-  const parts = location.hash.slice(1).split("/");
-  if (!["translation", "wuying"].includes(parts[0]) || parts[1] !== "text") return null;
-  return { project: parts[2] || null, block: parts[3] || null };
-}
-function textHash() {
-  if (translationRoutes) return translationRoutes.textRoute(textProjectId, textBlockId);
-  return "#translation/text" + (textProjectId ? "/" + textProjectId : "") + (textBlockId ? "/" + textBlockId : "");
-}
-async function loadText() {
-  try {
-    const list = await api("/text");
-    textProjects = list.projects || [];
-    const wanted = textSelection();
-    if (wanted && wanted.project && textProjects.some((p) => p.id === wanted.project)) {
-      textProjectId = wanted.project;
-      textBlockId = wanted.block;
-    } else if (!textProjects.some((p) => p.id === textProjectId)) {
-      textProjectId = textProjects.length ? textProjects[0].id : null;
-      textBlockId = null;
-    }
-    textLoaded = true;
-    await loadTextProject();
-  } catch (e) {
-    textError = `无法加载译书项目：${e.message}`;
-    renderText();
+function ensureCourtShell() {
+  if (courtShellCtrl) return Promise.resolve(courtShellCtrl);
+  if (!courtShellPromise) {
+    courtShellPromise = import("/assets/court-shell.mjs").then(({ mountCourtShell }) => {
+      courtShellCtrl = mountCourtShell({
+        doc: document, win: window, $, esc, fmt, api, act, toast, preserve,
+        getState: () => state,
+        getHall: () => hall,
+        getShowAll: () => showAll,
+        getPalaceLive: () => palaceLive,
+        streams, activeTools, toolHistory, debating, diffPrefs,
+        ensureCourtEdictsModule,
+        ensureCourtHallsModule,
+        loadTaskReferences: (id) => ensureTextController().then((c) => c?.loadTaskReferences(id)),
+        onRenderNeoView: () => renderNeoView(),
+      });
+      if (courtEdictsMod) courtShellCtrl.syncEdictsMod(courtEdictsMod);
+      if (courtHallsMod) courtShellCtrl.syncHallsMod(courtHallsMod);
+      return courtShellCtrl;
+    }).catch((e) => { courtShellPromise = null; console.error(e); return null; });
   }
-  await loadNotes();
-}
-async function loadTextProject() {
-  const project = textProjectId;
-  if (memoryRefCtrl && memoryRefCtrl.getReferenceScope() !== `${textProjectId}/${textBlockId}`) syncReferenceFacts(undefined);
-  if (textProject?.project.id !== project) { textProject = null; textBlock = null; renderText(); }
-  textError = null;
-  if (!memoryRefCtrl || project !== memoryRefCtrl.getMemoryProject()) loadMemoryStatus(null);
-  resetProjectQa(project);
-  resetProjectUsage(project);
-  $("materials-proposals")?.replaceChildren();
-  if (!textProjectId) { renderText(); return; }
-  try {
-    const loaded = await api("/text/" + encodeURIComponent(project));
-    if (project !== textProjectId) return;
-    textProject = loaded;
-    textBridgesCtrl?.syncBatchChapters(loaded);
-    loadMemoryStatus(JSON.stringify(loaded));
-    if ($("workspace-tab-materials")?.getAttribute("aria-selected") === "true") ensureMaterialsLoaded();
-  } catch (e) {
-    if (project !== textProjectId) return;
-    loadMemoryStatus(null);
-    textError = `无法加载项目：${e.message}`;
-    textProject = null;
-    textBlockId = null;
-    renderText();
-    return;
-  }
-  const blocks = (textProject.outline || []).flatMap((c) => c.blocks);
-  if (!blocks.includes(textBlockId)) textBlockId = blocks.length ? blocks[0] : null;
-  if (!textBlockId) { textBlock = null; renderText(); return; }
-  history.replaceState(null, "", textHash());
-  await loadTextBlock();
-}
-async function loadTextBlock() {
-  if (!textProjectId || !textBlockId) return;
-  const project = textProjectId, block = textBlockId;
-  loadVerification();
-  textError = null;
-  try {
-    const loaded = await api(`/text/${encodeURIComponent(project)}/blocks/${encodeURIComponent(block)}`);
-    if (project !== textProjectId || block !== textBlockId) return;
-    syncReferenceFacts(JSON.stringify(loaded));
-    textBlock = loaded;
-    const paragraphs = ((textBlock.source && textBlock.source.paragraphs) || []).map((p) => p.id);
-    // 刷新后回到原来看的那一段。
-    if (!textPicked) textPicked = textPickedLoad();
-    if (textPicked && !paragraphs.includes(textPicked)) textPicked = null;
-  } catch (e) {
-    if (project !== textProjectId || block !== textBlockId) return;
-    textBlock = null;
-    textError = `无法加载此块：${e.message}`;
-  }
-  renderText();
-  loadTextVersions();
-}
-function textPickedLoad() {
-  try {
-    return JSON.parse(sessionStorage.getItem("ziyuan-text-picked") || "{}")[textBlockId] || null;
-  } catch {
-    return null;
-  }
-}
-function textPickedSave() {
-  try {
-    const map = JSON.parse(sessionStorage.getItem("ziyuan-text-picked") || "{}");
-    if (textBlockId) map[textBlockId] = textPicked;
-    sessionStorage.setItem("ziyuan-text-picked", JSON.stringify(map));
-  } catch {}
-}
-function selectTextBlock(block) {
-  if (!block || block === textBlockId) return;
-  textBlockId = block;
-  invalidateReferences(true);
-  $("materials-proposals")?.replaceChildren();
-  textPicked = null;
-  history.replaceState(null, "", textHash());
-  loadTextBlock();
+  return courtShellPromise;
 }
 
-// 各栏独立滚动；重绘时保留输入的文字、焦点与滚动位置。
-function textScrollers() {
-  return [...$("text-card").querySelectorAll(".text-scroll, .text-outline, .text-note-list")];
-}
-function renderText() {
-  const card = $("text-card");
-  const kept = {};
-  card.querySelectorAll("[data-keep]").forEach((el) => {
-    kept[el.id] = el.type === "checkbox" ? el.checked : el.value;
-  });
-  const focused = card.contains(document.activeElement) ? document.activeElement.id : null;
-  const scroll = textScrollers().map((el) => el.scrollTop);
-  renderTextNow();
-  for (const [id, value] of Object.entries(kept)) {
-    const el = $(id);
-    if (!el) continue;
-    if (el.type === "checkbox") el.checked = value;
-    else if (el.tagName !== "SELECT" || [...el.options].some((o) => o.value === value)) el.value = value;
-  }
-  textScrollers().forEach((el, i) => { if (scroll[i] != null) el.scrollTop = scroll[i]; });
-  if (focused && $(focused)) $(focused).focus();
-  if (hall === "neo" && typeof renderNeoView === "function") renderNeoView();
-}
-function textZhupiItems() {
-  return (textBlock && textBlock.zhupi && textBlock.zhupi.items) || {};
-}
-function textZhupiSaved(paragraph) {
-  const note = textZhupiItems()[paragraph];
-  return note ? note.text : "";
-}
-function textZhupiValue(paragraph) {
-  return textDrafts[textDraftKey(paragraph)] ?? textZhupiSaved(paragraph);
-}
-function textParagraph(paragraph) {
-  const all = (textBlock && textBlock.source && textBlock.source.paragraphs) || [];
-  const found = all.find((p) => p.id === paragraph);
-  return found ? found.text : "";
-}
-function textMessage(text, error = false) {
-  const out = $("text-action-result");
-  out.textContent = text;
-  out.classList.toggle("error", error);
-}
-function textPick(paragraph) {
-  textPicked = paragraph;
-  const source = $("note-source");
-  if (source && paragraph) {
-    const text = textParagraph(paragraph);
-    source.value = text;
-    // 词语一栏至多 200 字；长段自动按段落记。
-    if (text.length > 200) $("note-new-kind").value = "passage";
-  }
-  const select = $("text-zhupi-para");
-  if (select && paragraph) select.value = paragraph;
-  const input = $("text-zhupi-input");
-  if (input) input.value = textZhupiValue(paragraph);
-  $("text-card").querySelectorAll(".text-para[data-text-para]").forEach((el) => {
-    el.classList.toggle("picked", el.dataset.textPara === textPicked);
-  });
-  textPickedSave();
-  updateNoteLink();
-}
-function updateNoteLink() {
-  const link = $("note-link");
-  if (!link) return;
-  link.textContent = textProjectId
-    ? `出处：项目 ${textProjectId.slice(0, 8)}…${textPicked || textBlockId ? " · " + textLocation(textPicked || textBlockId) : ""}`
-    : "未选项目：札记不记出处，只存译法。";
-}
-function renderTextNow() {
-  renderHumanEditor();
-  renderN2bHints();
-  renderImport();
-  renderExport();
-  if (!textRenderMod) {
-    ensureTextRenderModule().then((m) => { if (m) renderText(); });
-    return;
-  }
-  const { hasSource } = textRenderMod.renderTextWorkbenchDom({
-    doc: document,
-    $,
-    isViewer: !state || !!state.viewer,
-    projects: textProjects,
-    projectId: textProjectId,
-    project: textProject,
-    blockId: textBlockId,
-    block: textBlock,
-    picked: textPicked,
-    error: textError,
-    formatLocation: (id, local) => textLocation(id, local),
-    getZhupiSaved: (id) => textZhupiSaved(id),
-    getZhupiValue: (id) => textZhupiValue(id),
-  });
-  translationWorkspace?.update({ project: textProjectId, hasSource });
-  renderVerification();
-  updateNoteLink();
-}
-async function textAction(path, body, done) {
-  if (textBusy || !state || state.viewer) return false;
-  textBusy = true;
-  textMessage("正在处理…");
-  try {
-    const result = await api(path, body);
-    textMessage(done(result));
-    await loadTextProject();
-    loadTextVersions();
-    return true;
-  } catch (e) {
-    // 失败时保留朱批输入，只报错。
-    textMessage(`操作失败：${e.message}`, true);
-    return false;
-  } finally {
-    textBusy = false;
-  }
-}
-async function onTextAction(action) {
-  const b = textBlock;
-  if (!b || !state || state.viewer) return;
-  if (["translate", "revise"].includes(action) && memoryRefCtrl?.hasPending()) {
-    selectWorkspaceTab("materials");
-    $("reference-panel").scrollIntoView({block: "nearest"});
-    textMessage("已有保存的参考确认；请先查询／重试同一次确认，不要重复下诏。", true);
-    return;
-  }
-  if (["translate", "revise"].includes(action) && (memoryRefCtrl?.getSelectionCount() || 0) > 0) {
-    selectWorkspaceTab("materials");
-    if (action !== memoryRefCtrl.getReferenceKind()) {
-      memoryRefCtrl.resetForKindMismatch(action);
-      textMessage("用途已变化，已清除旧选择；请重新选择参考并预览。", true);
-    } else {
-      memoryRefCtrl.triggerPreview();
-    }
-    return;
-  }
-  const base = `/text/${encodeURIComponent(b.project)}/blocks/${encodeURIComponent(b.block)}`;
-  const ids = (r) => (r.tasks || []).map((t) => "#" + t).join("、");
-  switch (action) {
-    case "zhupi-save":
-    case "zhupi-clear": {
-      const select = $("text-zhupi-para");
-      const input = $("text-zhupi-input");
-      if (!select || !input) return;
-      const paragraph = select.value;
-      const text = action === "zhupi-clear" ? "" : input.value;
-      if (action === "zhupi-save" && !text.trim()) {
-        textMessage("朱批为空：要清除请按「清除此段朱批」。", true);
-        return;
-      }
-      const ok = await textAction(`${base}/zhupi`, { paragraph, text },
-        () => action === "zhupi-clear" ? `已清除${textLocation(paragraph)}的朱批。` : `已记下${textLocation(paragraph)}的朱批。`);
-      if (ok) {
-        delete textDrafts[textDraftKey(paragraph)];
-        textDraftSave();
-      }
-      break;
-    }
-    case "context-approve":
-      await textAction(`/text/${encodeURIComponent(b.project)}/context/approve`, {},
-        (r) => `上下文已批准为 v${r.version}；此后下诏用此版本。`);
-      break;
-    case "translate":
-      await textAction(`${base}/issue`, { kind: "translate" }, (r) => `已下初译诏令 ${ids(r)}：只入队，须批红后执行。`);
-      break;
-    case "review":
-      await textAction(`${base}/issue`, { kind: "review" }, (r) => `已下审校诏令 ${ids(r)}：只入队，须批红后执行。`);
-      break;
-    case "revise":
-      await textAction(`${base}/issue`, { kind: "revise" }, (r) => `已下修订诏令 ${ids(r)}：只入队，须批红后执行。`);
-      break;
-    case "finalize":
-      await textAction(`${base}/finalize`, {}, (r) => `已御览定稿（译稿 ${String(r.translation_hash).slice(0, 12)}…）。`);
-      break;
-    case "reopen": {
-      const reason = window.prompt("退回重修的理由（单行；此后须下修订诏令）");
-      if (reason === null) return;
-      if (!reason.trim()) { textMessage("退回须写明理由。", true); return; }
-      await textAction(`${base}/reopen`, { reason: reason.trim() }, () => "已退回重修：此后须下修订诏令。");
-      break;
-    }
-    default:
-  }
-}
-function gotoTask(id) {
-  selected = String(id);
-  if (location.hash !== "#fengtian") location.hash = "#fengtian";
-  else showHall();
-  preserve(render);
-}
-
-// ---- 御笔札记（/assets/notes-panel.mjs）：全局一份，按项目/种类/检索词列出 ----
-let notesCtrl = null;
-let notesPromise = null;
-function ensureNotesPanel() {
-  if (notesCtrl) return Promise.resolve(notesCtrl);
-  if (!notesPromise) {
-    notesPromise = import("/assets/notes-panel.mjs").then((m) => {
-      notesCtrl = m.mountNotesPanel({
-        doc: document,
-        api,
+function ensureTextController() {
+  if (textCtrl) return Promise.resolve(textCtrl);
+  if (!textCtrlPromise) {
+    textCtrlPromise = import("/assets/text-controller.mjs").then(({ mountTextController }) => {
+      textCtrl = mountTextController({
+        doc: document, win: window, $, api, toast,
         isAuthed: () => !!state,
         isViewer: () => !state || !!state.viewer,
-        getSelection: () => ({ project: textProjectId, block: textBlockId, paragraph: textPicked }),
-        formatLocation: (id) => textLocation(id),
-        confirmAction: (msg) => confirm(msg),
+        getHall: () => hall,
+        getSelectedTask: () => courtShellCtrl?.getSelected() ?? null,
+        gotoTask,
+        onRenderNeoView: () => renderNeoView(),
       });
-      return notesCtrl;
-    });
+      return textCtrl;
+    }).catch((e) => { textCtrlPromise = null; console.error(e); return null; });
   }
-  return notesPromise;
+  return textCtrlPromise;
 }
-async function loadNotes() {
-  const ctrl = await ensureNotesPanel();
-  await ctrl.load();
-}
-async function onNoteAction(action, id) {
-  const ctrl = await ensureNotesPanel();
-  await ctrl.onAction(action, id);
-}
-// ---- 译文记忆与显式参考外发控制（/assets/memory-references.mjs） ----
-let memoryRefCtrl = null;
-let memoryRefPromise = null;
-function ensureMemoryReferences() {
-  if (memoryRefCtrl) return Promise.resolve(memoryRefCtrl);
-  if (!memoryRefPromise) {
-    memoryRefPromise = import("/assets/memory-references.mjs").then(({ mountMemoryReferences }) => {
-      memoryRefCtrl = mountMemoryReferences({
-        doc: document,
-        storage: typeof localStorage !== "undefined" ? localStorage : null,
-        getById: $,
-        api,
-        isViewer: () => !state || !!state.viewer,
-        getProjectId: () => textProjectId,
-        getBlockId: () => textBlockId,
-        getSelectedTask: () => selected,
-        formatLocation: (id) => textLocation(id),
-        onIssued: () => loadTextProject(),
-      });
-      return memoryRefCtrl;
-    }).catch((err) => {
-      memoryRefPromise = null;
-      console.error(err);
-      return null;
-    });
-  }
-  return memoryRefPromise;
-}
-function invalidateReferences(clear = false) {
-  if (memoryRefCtrl) memoryRefCtrl.invalidateReferences(clear);
-}
-function syncReferenceFacts(facts) {
-  if (memoryRefCtrl) memoryRefCtrl.syncReferenceFacts(facts);
-  else ensureMemoryReferences().then((c) => c?.syncReferenceFacts(facts));
-}
-function loadTaskReferences(task) {
-  return ensureMemoryReferences().then((c) => c?.loadTaskReferences(task));
-}
-function loadMemoryStatus(facts) {
-  return ensureMemoryReferences().then((c) => c?.loadMemoryStatus(facts));
-}
-$("text-project").addEventListener("change", (event) => {
-  textProjectId = event.target.value || null;
-  textBlockId = null;
-  invalidateReferences(true);
-  textPicked = null;
-  history.replaceState(null, "", textHash());
-  loadTextProject();
-});
-$("text-card").addEventListener("click", (event) => {
-  const tab = event.target.closest("[data-workspace-tab]");
-  if (tab?.dataset.workspaceTab === "materials") ensureMaterialsLoaded();
-  const action = event.target.closest("[data-text-action]");
-  if (action) { onTextAction(action.dataset.textAction); return; }
-  const note = event.target.closest("[data-note-action]");
-  if (note) { onNoteAction(note.dataset.noteAction, note.dataset.noteId); return; }
-  const block = event.target.closest("[data-text-block]");
-  if (block) { selectTextBlock(block.dataset.textBlock); return; }
-  const paragraph = event.target.closest("[data-text-para]");
-  if (paragraph) { textPick(paragraph.dataset.textPara); return; }
-  const goto = event.target.closest("[data-goto-task]");
-  if (goto) gotoTask(goto.dataset.gotoTask);
-});
-$("text-card").addEventListener("input", (event) => {
-  if (event.target.id === "text-zhupi-input") {
-    textDrafts[textDraftKey($("text-zhupi-para").value)] = event.target.value;
-    textDraftSave();
-  }
-});
-$("text-card").addEventListener("change", (event) => {
-  if (event.target.id === "text-zhupi-para") {
-    textPicked = event.target.value;
-    const input = $("text-zhupi-input");
-    if (input) input.value = textZhupiValue(textPicked);
-    $("text-card").querySelectorAll(".text-para[data-text-para]").forEach((el) => {
-      el.classList.toggle("picked", el.dataset.textPara === textPicked);
-    });
-    textPickedSave();
-    updateNoteLink();
-  }
-});
-// ---- 作品关注（/assets/subscriptions-panel.mjs）：独立于朝廷渲染 ----
-let subscriptionsCtrl = null;
-let subscriptionsPromise = null;
+
 function ensureSubscriptionsPanel() {
   if (subscriptionsCtrl) return Promise.resolve(subscriptionsCtrl);
   if (!subscriptionsPromise) {
     subscriptionsPromise = import("/assets/subscriptions-panel.mjs").then((m) => {
       subscriptionsCtrl = m.mountSubscriptionsPanel({
-        doc: document,
-        api,
+        doc: document, api,
         isAuthed: () => !!state,
         isViewer: () => !state || !!state.viewer,
         confirmAction: (msg) => confirm(msg),
@@ -1654,22 +856,41 @@ function ensureSubscriptionsPanel() {
   }
   return subscriptionsPromise;
 }
-function loadSubscriptions() {
-  return ensureSubscriptionsPanel().then((c) => c.load());
-}
-function subscriptionControls() {
-  if (subscriptionsCtrl) subscriptionsCtrl.syncControls();
+function loadSubscriptions() { return ensureSubscriptionsPanel().then((c) => c.load()); }
+
+function render() { courtShellCtrl?.render(); }
+function renderOfficeConfig(s) { courtShellCtrl?.renderOfficeConfig(s); }
+function chosenTemplate() { return courtShellCtrl?.chosenTemplate(); }
+function showCriteria() { courtShellCtrl?.showCriteria(); }
+function statusLabel(s) { return courtShellCtrl ? courtShellCtrl.statusLabel(s) : String(s ?? ""); }
+async function loadHistory() { const c = await ensureCourtShell(); if (c) await c.loadHistory(); }
+async function loadRecords() { const c = await ensureCourtShell(); if (c) await c.loadRecords(); }
+async function downloadDuzhiExport(format, bom) { const c = await ensureCourtShell(); if (c) await c.downloadDuzhiExport(format, bom); }
+
+function selectWorkspaceTab(panel) { ensureTextController().then((c) => c?.selectWorkspaceTab(panel)); }
+function selectTextBlock(block) { ensureTextController().then((c) => c?.selectTextBlock(block)); }
+function loadText() { return ensureTextController().then((c) => c?.loadText()); }
+function loadTextProject() { return ensureTextController().then((c) => c?.loadTextProject()); }
+function runProjectQaReport() { return ensureTextController().then((c) => c?.runProjectQaReport()); }
+function runProjectUsageReport() { return ensureTextController().then((c) => c?.runProjectUsageReport()); }
+function materialAdvice(msg) { return textCtrl ? textCtrl.materialAdvice(msg) : String(msg || ""); }
+function textSelection() {
+  if (textCtrl) return textCtrl.textSelection();
+  const parts = location.hash.slice(1).split("/");
+  if (!["translation", "wuying"].includes(parts[0]) || parts[1] !== "text") return null;
+  return { project: parts[2] || null, block: parts[3] || null };
 }
 
-// ---- 分殿：随地址栏的 # 切换 ----
-const HALLS = ["neo", "translation", "fengtian", "huagai", "wenhua", "wuying", "qiju"];
-let hall = "fengtian";
-let previousClassicHall = "fengtian";
+function gotoTask(id) {
+  courtShellCtrl?.setSelected(String(id));
+  if (location.hash !== "#fengtian") location.hash = "#fengtian";
+  else showHall();
+  preserve(render);
+}
+
 function showHall() {
-  // 译书独立成页；保留旧武英殿深链接。
   const text = textSelection();
   let want = text ? "translation" : location.hash.slice(1);
-  // 作品关注已并入武英殿的兵部驿站；旧书签仍可用。
   if (want === "subscriptions") {
     history.replaceState(null, "", "#wuying");
     want = "wuying";
@@ -1682,18 +903,16 @@ function showHall() {
   if (neoToggle) neoToggle.checked = hall === "neo";
   document.body.classList.toggle("pivotal-mode", hall === "neo");
   if (hall === "qiju" && state) loadHistory().catch((e) => toast(e.message, true));
-  if (hall === "wuying" && state) loadRecords().catch((e) => toast(e.message, true));
-  if (hall === "wuying" && state) loadSubscriptions();
-  if (hall === "translation" && state) { ensureTextModules(); loadText(); }
+  if (hall === "wuying" && state) { loadRecords().catch((e) => toast(e.message, true)); loadSubscriptions(); }
+  if (hall === "translation" && state) { ensureTextController().then((c) => { c?.ensureTextModules(); c?.loadText(); }); }
   if (hall === "neo" && state) {
     ensureNeoPanel();
-    if (!textLoaded) loadText();
+    ensureTextController().then((c) => { if (c && !c.getTextState().textLoaded) c.loadText(); });
   }
 }
 window.addEventListener("hashchange", showHall);
 showHall();
 
-// ---- 配色：汝窑天青（默认）、墨分五色、青绿山水、宣和缃帙、玄夜秉烛，记在本机 ----
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   document.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("current", b.dataset.theme === theme));
@@ -1701,215 +920,98 @@ function setTheme(theme) {
 }
 document.querySelector(".themes").addEventListener("click", (event) => {
   const b = event.target.closest("button[data-theme]");
-  if (b) {
-    setTheme(b.dataset.theme);
-    if (state) preserve(render);
-  }
+  if (b) { setTheme(b.dataset.theme); if (state) preserve(render); }
 });
 setTheme((() => { try { return localStorage.getItem("ziyuan-theme"); } catch { return null; } })() || "tianqing");
 
-function renderTemplates(s) {
-  courtHallsMod?.renderTemplatesSelect(document, $("edict-template"), s.templates);
+function ensureCourtActions() {
+  if (courtActionsCtrl) return Promise.resolve(courtActionsCtrl);
+  if (!courtActionsPromise) {
+    courtActionsPromise = import("/assets/court-actions.mjs").then(({ mountCourtActions }) => {
+      courtActionsCtrl = mountCourtActions({
+        doc: document, win: window, $, tools: TOOLS, api, act, toast, chronicle,
+        preserve, render, refresh, loadHistory, loadRecords, renderOfficeConfig,
+        chosenTemplate, showCriteria, downloadDuzhiExport,
+        ensureCourtEdictsModule, ensureCourtHallsModule,
+        getState: () => state,
+        getSelected: () => courtShellCtrl?.getSelected() ?? null,
+        setSelected: (id) => courtShellCtrl?.setSelected(id),
+        setShowAll: (v) => { showAll = v; },
+        setPalaceLive: (v) => { palaceLive = v; },
+        debating, diffPrefs,
+      });
+      return courtActionsCtrl;
+    }).catch((err) => { courtActionsPromise = null; console.error(err); return null; });
+  }
+  return courtActionsPromise;
 }
 
-function chosenTemplate() {
-  return state.templates.find((t) => t.name === $("edict-template").value);
+function ensureCourtOverlays() {
+  if (courtOverlaysCtrl) return Promise.resolve(courtOverlaysCtrl);
+  if (!courtOverlaysPromise) {
+    courtOverlaysPromise = import("/assets/court-overlays.mjs").then((m) => {
+      courtOverlaysCtrl = m.mountCourtOverlays({
+        doc: document, win: window,
+        storage: typeof localStorage !== "undefined" ? localStorage : null,
+        getById: $, api, act, toast, chronicle, preserve, render, showHall, setTheme,
+        downloadDuzhiExport, selectWorkspaceTab, runProjectQaReport, runProjectUsageReport,
+        selectTextBlock, loadText, loadTextProject, materialAdvice, statusLabel,
+        getState: () => state,
+        getHall: () => hall,
+        getPreviousClassicHall: () => previousClassicHall,
+        setSelectedTask: (id) => courtShellCtrl?.setSelected(id),
+        getTextState: () => textCtrl ? textCtrl.getTextState() : { textLoaded: false, textProjects: null, textProject: null, textProjectId: null, textUsageSummaryCache: null },
+        setTextProjectId: (id) => { ensureTextController().then((c) => c?.setTextProjectId(id)); },
+        getQaNavigator: () => textCtrl?.getQaNavigator() || null,
+        loadNeoModule: () => import("/assets/neo-panel.mjs"),
+        loadPaletteModule: () => import("/assets/command-palette.mjs"),
+        loadDoctorModule: () => import("/assets/doctor-panel.mjs"),
+        loadQuickGlossaryModule: () => import("/assets/quick-glossary.mjs"),
+      });
+      return courtOverlaysCtrl;
+    }).catch((err) => { courtOverlaysPromise = null; console.error(err); return null; });
+  }
+  return courtOverlaysPromise;
 }
+function ensureNeoPanel() { return ensureCourtOverlays().then((c) => c.ensureNeoPanel()); }
+function renderNeoView() { if (courtOverlaysCtrl) courtOverlaysCtrl.renderNeoView(); }
 
-function showCriteria() {
-  const t = chosenTemplate();
-  courtHallsMod?.renderTemplateCriteria(document, $("template-criteria"), t);
-  $("template-remove").hidden = !t || t.builtin;
-}
-
-function render() {
-  const s = state;
-  document.body.classList.toggle("viewer", !!s.viewer);
-  renderTemplates(s);
-  $("mode-label").textContent = s.mode.label + (s.retreat ? " · 西苑修道中" : "");
-  $("retreat-btn").textContent = s.retreat ? "回朝亲政" : "移居西苑修道（怠政）";
-  const open = s.open_total;
-  $("task-count").textContent = s.task_total;
-  $("open-count").textContent = open;
-  $("usage-total").textContent = fmt(s.usage.input + s.usage.output);
-  const cacheHit = s.usage.cache_read && s.usage.input
-    ? ` · 缓存命中 ${Math.round((Math.min(s.usage.cache_read, s.usage.input) / s.usage.input) * 100)}%`
-    : "";
-  $("cost-total").textContent = (s.cost ? `（${s.cost}）` : "") + cacheHit;
-  $("treasury-stat").hidden = !s.treasury;
-  if (s.treasury) {
-    $("treasury-left").textContent = `${fmt(s.treasury.remaining)} / ${fmt(s.treasury.limit)}`;
-    $("treasury-stat").classList.toggle("exhausted", s.treasury.remaining === 0);
-  }
-  $("run-state").textContent = s.watching ? "常朝中" : s.running ? "执行中" : "待命";
-  $("run-state").classList.toggle("live", s.running);
-  $("run-btn").disabled = s.running || open === 0;
-  $("watch-btn").hidden = s.running;
-  $("stop-btn").hidden = !s.running;
-  $("stop-btn").textContent = s.watching ? "散朝" : "中止执行";
-  $("github-row").hidden = !s.github;
-  $("github-state").textContent = s.github
-    ? `已通 ${s.github}：收带标签的 issue/PR 入队；办完可在诏令上回报评论、开草稿 PR。`
-    : "未接入：启动前请配置环境变量 ZIYUAN_GITHUB_REPO（owner/repo）与 ZIYUAN_GITHUB_TOKEN。";
-
-  if (courtHallsMod) {
-    const deptItems = s.departments.map((d) => ({ value: d.code, label: d.label }));
-    // 与 CLI 一致：默认工部承办。
-    courtHallsMod.renderSelectOptions(document, $("edict-dept"), deptItems, "works");
-    courtHallsMod.renderSelectOptions(document, $("recruit-dept"), deptItems);
-    courtHallsMod.renderSelectOptions(
-      document,
-      $("recommend-office"),
-      s.offices.map((o) => ({ value: o.code, label: `${o.label}（${o.rank}）` })),
-    );
-    courtHallsMod.renderSelectOptions(
-      document,
-      $("config-office"),
-      s.offices.map((o) => ({ value: o.code, label: `${o.label}${o.model || o.ceiling ? " ✦" : ""}` })),
-    );
-    if (s.mode.code !== "chancellor") $("abolish-choice").hidden = true;
-    courtHallsMod.renderModesButtons(document, $("modes"), s.modes, s.mode.code);
-    courtHallsMod.renderRoutesPanel(document, $("routes"), s.departments);
-    $("hall-badge-huagai").hidden = !s.vacancies.length;
-    $("hall-badge-huagai").textContent = s.vacancies.length;
-    courtHallsMod.renderVacanciesPanel(document, $("vacancies"), s.vacancies, !!s.viewer);
-  }
-
-  const tasks = [...s.tasks].reverse();
-  const hidden = s.task_total - tasks.length;
-  $("task-summary").innerHTML = !tasks.length ? "" : hidden > 0
-    ? `共 ${s.task_total} 件，列出待理会的与最近的 ${tasks.length} 件，最新在前 <button class="small" id="all-tasks" data-view>全部列出</button>`
-    : `共 ${s.task_total} 件，最新在前${showAll ? ` <button class="small" id="recent-tasks" data-view>只列最近</button>` : ""}`;
-  renderEdicts(tasks);
-
-  if (courtHallsMod) {
-    courtHallsMod.renderOfficialsTable(document, $("officials"), s, fmt);
-    courtHallsMod.renderPalacePanel(document, $("palace"), s.palace, palaceLive);
-  }
-
-  const neoAttn = tasks.filter(needsEmperor).length;
-  for (const bid of ["hall-badge-neo", "neo-header-badge"]) {
-    const b = $(bid);
-    if (b) {
-      b.hidden = !neoAttn;
-      b.textContent = neoAttn;
-    }
-  }
-  if (hall === "neo" && typeof renderNeoView === "function") renderNeoView();
-}
-
-// 诏令默认只列待理会的与最近 50 件；「全部列出」后改取全部。
-let showAll = false;
 async function refresh() {
   try {
     state = await api(showAll ? "/state?all=1" : "/state");
     document.body.classList.add("authed");
-    await Promise.all([ensureCourtEdictsModule(), ensureCourtHallsModule(), ensureCourtActions(), ensureCourtOverlays()]);
+    await Promise.all([
+      ensureCourtEdictsModule(),
+      ensureCourtHallsModule(),
+      ensureCourtShell(),
+      ensureCourtActions(),
+      ensureCourtOverlays(),
+    ]);
     preserve(render);
     showCriteria();
     renderOfficeConfig(state);
     if (hall === "qiju") loadHistory();
     if (hall === "wuying") loadSubscriptions();
     if (hall === "neo") ensureNeoPanel();
-    ensureTextModules();
-    // 译书材料随「changed」重置（朱批、下诏、准奏都改状态），输入由重绘时保留。
+    const tc = await ensureTextController();
+    tc?.ensureTextModules();
     if (hall === "translation" || hall === "neo") {
-      if (textLoaded) loadTextProject();
-      else loadText();
+      if (tc?.getTextState().textLoaded) tc.loadTextProject();
+      else tc?.loadText();
     }
   } catch (e) {
     if (!$("locked").classList.contains("show")) toast(e.message, true);
   }
 }
 
-async function loadHistory() {
-  const params = new URLSearchParams();
-  for (const key of ["task", "official", "kind", "since", "until"]) {
-    const value = $("hf-" + key).value.trim();
-    if (value) params.set(key, value);
-  }
-  const { entries, truncated } = await api("/history" + (params.size ? "?" + params : ""));
-  $("hf-count").textContent = truncated ? `最近 ${entries.length} 条；更早的请缩小筛选` : params.size ? `共 ${entries.length} 条` : "";
-  (await ensureCourtHallsModule()).renderHistoryEntries(document, $("history-list"), entries);
-}
-
-const TOOLS = ["read_file", "search_code", "write_file", "run_tests"];
-
-async function loadRecords() {
-  const q = $("records-q").value.trim();
-  const r = await act(api("/records" + (q ? "?q=" + encodeURIComponent(q) : "")));
-  if (!r) return;
-  $("records-count").textContent = q ? `${r.records.length} / ${r.total} 件` : `共 ${r.total} 件`;
-  (await ensureCourtHallsModule()).renderRecordsEntries(document, $("records-list"), r.records, q);
-}
-
-async function downloadDuzhiExport(format, bom) {
-  const mod = await ensureCourtHallsModule();
-  await mod.downloadDuzhiReport({ doc: document, fetchFn: fetch, toast, format, bom });
-}
-
-// ---- 交互（/assets/court-actions.mjs） ----
-let courtActionsCtrl = null;
-let courtActionsPromise = null;
-function ensureCourtActions() {
-  if (courtActionsCtrl) return Promise.resolve(courtActionsCtrl);
-  if (!courtActionsPromise) {
-    courtActionsPromise = import("/assets/court-actions.mjs").then(({ mountCourtActions }) => {
-      courtActionsCtrl = mountCourtActions({
-        doc: document,
-        win: window,
-        $,
-        tools: TOOLS,
-        api,
-        act,
-        toast,
-        chronicle,
-        preserve,
-        render,
-        refresh,
-        loadHistory,
-        loadRecords,
-        renderOfficeConfig,
-        chosenTemplate,
-        showCriteria,
-        downloadDuzhiExport,
-        ensureCourtEdictsModule,
-        ensureCourtHallsModule,
-        getState: () => state,
-        getSelected: () => selected,
-        setSelected: (id) => { selected = id; },
-        setShowAll: (v) => { showAll = v; },
-        setPalaceLive: (v) => { palaceLive = v; },
-        debating,
-        diffPrefs,
-      });
-      return courtActionsCtrl;
-    }).catch((err) => {
-      courtActionsPromise = null;
-      console.error(err);
-      return null;
-    });
-  }
-  return courtActionsPromise;
-}
-
-// ---- 实时推送（/assets/court-events.mjs） ----
 function connect() {
   import("/assets/court-events.mjs").then(({ connectCourtEvents }) => {
     connectCourtEvents({
-      doc: document,
-      EventSourceCtor: EventSource,
-      $,
-      streams,
-      activeTools,
-      toolHistory,
-      debating,
+      doc: document, EventSourceCtor: EventSource, $,
+      streams, activeTools, toolHistory, debating,
       getPalaceLive: () => palaceLive,
-      getSelected: () => selected,
-      refresh,
-      preserve,
-      render,
-      toast,
+      getSelected: () => courtShellCtrl?.getSelected() ?? null,
+      refresh, preserve, render, toast,
     });
   }).catch((e) => console.error(e));
 }
@@ -1925,71 +1027,7 @@ $("login-form").addEventListener("submit", async (event) => {
   else toast("令牌不正确", true);
 });
 
-// ---- 全局浮层与垂拱枢机桥接（/assets/court-overlays.mjs） ----
-let courtOverlaysCtrl = null;
-let courtOverlaysPromise = null;
-function ensureCourtOverlays() {
-  if (courtOverlaysCtrl) return Promise.resolve(courtOverlaysCtrl);
-  if (!courtOverlaysPromise) {
-    courtOverlaysPromise = import("/assets/court-overlays.mjs").then((m) => {
-      courtOverlaysCtrl = m.mountCourtOverlays({
-        doc: document,
-        win: window,
-        storage: typeof localStorage !== "undefined" ? localStorage : null,
-        getById: $,
-        api,
-        act,
-        toast,
-        chronicle,
-        preserve,
-        render,
-        showHall,
-        setTheme,
-        downloadDuzhiExport,
-        selectWorkspaceTab,
-        runProjectQaReport,
-        runProjectUsageReport,
-        selectTextBlock,
-        loadText,
-        loadTextProject,
-        materialAdvice,
-        statusLabel,
-        getState: () => state,
-        getHall: () => hall,
-        getPreviousClassicHall: () => previousClassicHall,
-        setSelectedTask: (id) => { selected = id; },
-        getTextState: () => ({
-          textLoaded,
-          textProjects,
-          textProject,
-          textProjectId,
-          textUsageSummaryCache: textBridgesCtrl?.getUsageSummaryCache() || null,
-        }),
-        setTextProjectId: (id) => { textProjectId = id; },
-        getQaNavigator: () => textBridgesCtrl?.getQaNavigator() || null,
-        loadNeoModule: () => import("/assets/neo-panel.mjs"),
-        loadPaletteModule: () => import("/assets/command-palette.mjs"),
-        loadDoctorModule: () => import("/assets/doctor-panel.mjs"),
-        loadQuickGlossaryModule: () => import("/assets/quick-glossary.mjs"),
-      });
-      return courtOverlaysCtrl;
-    }).catch((err) => {
-      courtOverlaysPromise = null;
-      console.error(err);
-      return null;
-    });
-  }
-  return courtOverlaysPromise;
-}
-function ensureNeoPanel() {
-  return ensureCourtOverlays().then((c) => c.ensureNeoPanel());
-}
-function renderNeoView() {
-  if (courtOverlaysCtrl) courtOverlaysCtrl.renderNeoView();
-}
-
 refresh().then(() => { if (state) connect(); });
-// CLI 等其他进程的变更不会推送，定期刷新。
 setInterval(() => { if (state && !document.hidden) refresh(); }, 5000);
 </script>
 </body>

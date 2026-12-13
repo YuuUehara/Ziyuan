@@ -1,6 +1,12 @@
 //! 确定性单块／整书译稿 QA 检查与本地误报忽略清单（零模型调用、零朝廷事件）。
 
 use super::super::{Result, Translations, find_block, invalid};
+use super::qa_rules::{
+    TranslatedParagraphSample, collect_allowed_glossary_terms, collect_registered_source_terms,
+    detect_cjk_spacing_anomaly, detect_ellipsis_dash_style, detect_punctuation_mismatch,
+    detect_quote_nesting, detect_source_script_leak, detect_unregistered_term_variants,
+    format_number_mismatch,
+};
 use crate::text_project::PromptBlock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +35,8 @@ pub const KNOWN_QA_CODES: &[&str] = &[
     "punctuation_mismatch",
     "ellipsis_dash_style",
     "quote_nesting",
+    "cjk_spacing_anomaly",
+    "unregistered_term_variant",
 ];
 
 /// 单条确定性 QA 误报忽略记录（仅影响本项目确定性 QA 展示，不写入朝廷事件簿）。
@@ -344,6 +352,13 @@ impl Translations {
                         message,
                     });
                 }
+                if let Some(message) = detect_cjk_spacing_anomaly(&target_para.text) {
+                    issues.push(QaIssue {
+                        paragraph: source_para.id.clone(),
+                        code: "cjk_spacing_anomaly",
+                        message,
+                    });
+                }
             }
         }
         if target.len() > source.len() {
@@ -389,8 +404,6 @@ impl Translations {
                     }
                 }
                 crate::translation::Glossary::Structured(_) => {
-                    // QA has no explicit person/speaker associations. The shared
-                    // evaluator therefore yields standalone term hints only.
                     for hint in super::hints::glossary_hints(
                         p,
                         &context.glossary,
@@ -444,7 +457,7 @@ impl Translations {
     }
 
     /// 整书级批量确定性 QA 汇总（纯只读）：单次加载项目与上下文，逐块执行确定性核对，
-    /// 汇总问题分布并复用已解析译稿生成段级短摘录。
+    /// 复用已解析译稿生成段级短摘录，并在跨块维度补充未收录高频专名译法变体只读提示。
     ///
     /// 未译块仅计入 `summary.untranslated_blocks` 与 `blocks[].has_translation = false`，
     /// 不把 `no_translation` 混入已译块的问题明细，避免半译书籍被大量未译提示淹没。
@@ -455,7 +468,9 @@ impl Translations {
     ) -> Result<ProjectQaReport> {
         let p = self.project(project)?;
         let context = self.current_context(project)?;
+        let draft = self.material_draft(project).ok().flatten();
         let allowed_terms = collect_allowed_glossary_terms(context.as_ref());
+        let registered_sources = collect_registered_source_terms(context.as_ref(), draft.as_ref());
         let ignore_list = self.qa_ignores(project)?;
         let ignore_set: BTreeSet<(&str, &str, &str)> = ignore_list
             .iter()
@@ -470,6 +485,8 @@ impl Translations {
         let mut by_code: BTreeMap<String, usize> = BTreeMap::new();
         let mut blocks = Vec::new();
         let mut issues = Vec::new();
+        let mut translated_blocks_data: Vec<(usize, String, String, &PromptBlock, PromptBlock)> =
+            Vec::new();
 
         for chapter in &p.chapters {
             let chapter_title = chapter
@@ -562,6 +579,7 @@ impl Translations {
                         });
                     }
                 }
+                let block_idx = blocks.len();
                 blocks.push(ProjectQaBlockSummary {
                     block: prompt.block_id.clone(),
                     chapter_id: chapter.id.clone(),
@@ -571,6 +589,72 @@ impl Translations {
                     paragraphs: report.paragraphs,
                     has_translation: true,
                     issue_count: report.issues.len(),
+                });
+                translated_blocks_data.push((
+                    block_idx,
+                    chapter.id.clone(),
+                    chapter_title.clone(),
+                    prompt,
+                    translation,
+                ));
+            }
+        }
+
+        if translated_blocks_data.len() >= 2 {
+            let mut samples = Vec::new();
+            for (block_index, chapter_id, chapter_title, prompt, translation) in
+                &translated_blocks_data
+            {
+                for (source_para, target_para) in
+                    prompt.paragraphs.iter().zip(&translation.paragraphs)
+                {
+                    if source_para.id == target_para.id {
+                        samples.push(TranslatedParagraphSample {
+                            block_index: *block_index,
+                            block_id: prompt.block_id.as_str(),
+                            chapter_id: chapter_id.as_str(),
+                            chapter_title: chapter_title.as_str(),
+                            paragraph_id: source_para.id.as_str(),
+                            source_text: source_para.text.as_str(),
+                            target_text: target_para.text.as_str(),
+                        });
+                    }
+                }
+            }
+            for hit in detect_unregistered_term_variants(
+                &p.metadata.source_language,
+                &registered_sources,
+                &allowed_terms,
+                &samples,
+            ) {
+                if ignore_set.contains(&(
+                    hit.block.as_str(),
+                    hit.paragraph.as_str(),
+                    "unregistered_term_variant",
+                )) {
+                    summary.ignored_issues += 1;
+                    continue;
+                }
+                if let Some(block_sum) = blocks.get_mut(hit.block_index) {
+                    if block_sum.issue_count == 0 {
+                        summary.clean_blocks = summary.clean_blocks.saturating_sub(1);
+                        summary.blocks_with_issues += 1;
+                    }
+                    block_sum.issue_count += 1;
+                }
+                summary.total_issues += 1;
+                *by_code
+                    .entry("unregistered_term_variant".to_owned())
+                    .or_default() += 1;
+                issues.push(ProjectQaIssue {
+                    block: hit.block,
+                    chapter_id: hit.chapter_id,
+                    chapter_title: hit.chapter_title,
+                    paragraph: hit.paragraph,
+                    code: "unregistered_term_variant",
+                    message: hit.message,
+                    source_excerpt: compact_excerpt(&hit.source_text, 80),
+                    target_excerpt: compact_excerpt(&hit.target_text, 80),
                 });
             }
         }
@@ -627,333 +711,4 @@ fn compact_excerpt(text: &str, max_chars: usize) -> String {
         out.push('…');
     }
     out
-}
-
-pub(super) fn format_number_mismatch(source_digits: &str, target_digits: &str) -> String {
-    fn show(d: &str) -> &str {
-        if d.is_empty() { "无" } else { d }
-    }
-    format!(
-        "数字不一致：原文含 {}，译文含 {}。",
-        show(source_digits),
-        show(target_digits)
-    )
-}
-
-fn collect_allowed_glossary_terms(context: Option<&super::super::ContextSnapshot>) -> Vec<String> {
-    let mut allowed = Vec::new();
-    if let Some(context) = context {
-        match &context.glossary {
-            crate::translation::Glossary::Legacy(entries) => {
-                for entry in entries {
-                    allowed.extend(
-                        entry
-                            .allowed
-                            .iter()
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned),
-                    );
-                }
-            }
-            crate::translation::Glossary::Structured(glossary) => {
-                for term in &glossary.terms {
-                    allowed.extend(
-                        term.allowed
-                            .iter()
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned),
-                    );
-                }
-                for person in &glossary.persons {
-                    let name = person.name.trim();
-                    if !name.is_empty() {
-                        allowed.push(name.to_owned());
-                    }
-                    allowed.extend(
-                        person
-                            .aliases
-                            .iter()
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned),
-                    );
-                }
-            }
-        }
-    }
-    allowed.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    allowed.dedup();
-    allowed
-}
-
-fn mask_allowed_terms(text: &str, allowed: &[String]) -> String {
-    let mut masked = text.to_owned();
-    for term in allowed {
-        if masked.contains(term.as_str()) {
-            masked = masked.replace(term.as_str(), " ");
-        }
-    }
-    masked
-}
-
-fn is_japanese_kana(ch: char) -> bool {
-    matches!(ch, '\u{3040}'..='\u{309F}')
-        || (matches!(ch, '\u{30A1}'..='\u{30FF}') && !matches!(ch, '・' | 'ー'))
-}
-
-fn is_hangul(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3131}'..='\u{318E}'
-    )
-}
-
-fn is_cyrillic(ch: char) -> bool {
-    matches!(ch, '\u{0400}'..='\u{04FF}')
-}
-
-fn first_script_run(
-    text: &str,
-    predicate: impl Fn(char) -> bool,
-    extend: impl Fn(char) -> bool,
-) -> Option<String> {
-    let mut run = String::new();
-    for ch in text.chars() {
-        if run.is_empty() {
-            if predicate(ch) {
-                run.push(ch);
-            }
-        } else if predicate(ch) || extend(ch) {
-            if run.chars().count() < 16 {
-                run.push(ch);
-            }
-        } else {
-            break;
-        }
-    }
-    (!run.is_empty()).then_some(run)
-}
-
-fn extract_western_words(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    for ch in text.chars() {
-        if ch.is_alphabetic() || ((ch == '-' || ch == '\'') && !current.is_empty()) {
-            current.push(ch);
-        } else if !current.is_empty() {
-            let trimmed = current.trim_matches(['-', '\'']);
-            if !trimmed.is_empty() {
-                words.push(trimmed.to_owned());
-            }
-            current.clear();
-        }
-    }
-    let trimmed = current.trim_matches(['-', '\'']);
-    if !trimmed.is_empty() {
-        words.push(trimmed.to_owned());
-    }
-    words
-}
-
-pub(super) fn detect_source_script_leak(
-    source_language: &str,
-    source: &str,
-    target: &str,
-    allowed: &[String],
-) -> Option<String> {
-    let masked = mask_allowed_terms(target, allowed);
-    match source_language {
-        "ja" => first_script_run(&masked, is_japanese_kana, |ch| ch == 'ー')
-            .map(|sample| format!("译文残留日语假名「{sample}」，请确认是否漏译。")),
-        "ko" => first_script_run(&masked, is_hangul, |_| false)
-            .map(|sample| format!("译文残留韩文字符「{sample}」，请确认是否漏译。")),
-        "ru" => first_script_run(&masked, is_cyrillic, |_| false)
-            .map(|sample| format!("译文残留俄语西里尔字符「{sample}」，请确认是否漏译。")),
-        "fr" | "de" | "es" | "it" => {
-            const FR_DIACRITICS: &str = "éèêëàâçîïôùûüÿœæÉÈÊËÀÂÇÎÏÔÙÛÜŸŒÆ";
-            const DE_DIACRITICS: &str = "äöüßÄÖÜ";
-            const ES_DIACRITICS: &str = "áéíóúüñÁÉÍÓÚÜÑ";
-            const IT_DIACRITICS: &str = "àèéìíîòóùúÀÈÉÌÍÎÒÓÙÚ";
-            let diacritics = match source_language {
-                "fr" => FR_DIACRITICS,
-                "de" => DE_DIACRITICS,
-                "es" => ES_DIACRITICS,
-                _ => IT_DIACRITICS,
-            };
-            let source_words: std::collections::HashSet<String> = extract_western_words(source)
-                .into_iter()
-                .map(|w| w.to_lowercase())
-                .collect();
-            for word in extract_western_words(&masked) {
-                if word.chars().count() >= 2
-                    && word.chars().any(|c| diacritics.contains(c))
-                    && source_words.contains(&word.to_lowercase())
-                {
-                    return Some(format!("译文残留源语词「{word}」，请确认是否漏译。"));
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-fn strip_urls(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
-        out.push_str(&rest[..pos]);
-        let tail = &rest[pos..];
-        let end = tail
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, '）' | '」' | '』' | '》' | '】' | ')' | ']')
-            })
-            .unwrap_or(tail.len());
-        out.push(' ');
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn is_cjk_ideograph(ch: char) -> bool {
-    matches!(ch, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}')
-}
-
-pub(super) fn detect_punctuation_mismatch(target: &str) -> Option<String> {
-    let cleaned = strip_urls(target);
-    const PAIRS: &[(char, char, &str)] = &[
-        ('「', '」', "「」"),
-        ('『', '』', "『』"),
-        ('“', '”', "“”"),
-        ('《', '》', "《》"),
-        ('（', '）', "（）"),
-        ('【', '】', "【】"),
-    ];
-    let mut bad_pairs = Vec::new();
-    for &(open, close, label) in PAIRS {
-        let mut depth: i32 = 0;
-        let mut broken = false;
-        for ch in cleaned.chars() {
-            if ch == open {
-                depth += 1;
-            } else if ch == close {
-                depth -= 1;
-                if depth < 0 {
-                    broken = true;
-                    depth = 0;
-                }
-            }
-        }
-        if broken || depth != 0 {
-            bad_pairs.push(label);
-        }
-    }
-    let mut halfwidth = Vec::new();
-    let mut prev: Option<char> = None;
-    for ch in cleaned.chars() {
-        if matches!(ch, ',' | '?' | '!' | ';' | ':')
-            && prev.is_some_and(is_cjk_ideograph)
-            && !halfwidth.contains(&ch)
-        {
-            halfwidth.push(ch);
-        }
-        prev = Some(ch);
-    }
-    let mut parts = Vec::new();
-    if !bad_pairs.is_empty() {
-        parts.push(format!("{}未配对", bad_pairs.join("、")));
-    }
-    if !halfwidth.is_empty() {
-        let joined: Vec<String> = halfwidth.into_iter().map(|c| c.to_string()).collect();
-        parts.push(format!("含贴近汉字的半角标点（{}）", joined.join("、")));
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(format!("标点异常：{}。", parts.join("；")))
-    }
-}
-
-/// 检出中文正文里混用的 ASCII 省略号（`...`）或双连字符破折号（`--`），建议规范为 `……`／`——`。
-/// 仅在含至少 2 个汉字的段落生效，并先剥离 URL 以免误报链接或 CLI 参数。
-pub(super) fn detect_ellipsis_dash_style(target: &str) -> Option<String> {
-    let cleaned = strip_urls(target);
-    let cjk_count = cleaned.chars().filter(|&c| is_cjk_ideograph(c)).count();
-    if cjk_count < 2 {
-        return None;
-    }
-    let has_ascii_ellipsis = cleaned.contains("...");
-    // 跳过紧贴 ASCII 字母/数字的 `--flag` 或数字范围，仅捕获中文语境下的破折号混用。
-    let chars: Vec<char> = cleaned.chars().collect();
-    let mut has_ascii_dash = false;
-    let mut i = 0;
-    while i + 1 < chars.len() {
-        if chars[i] == '-' && chars[i + 1] == '-' {
-            let mut end = i + 2;
-            while end < chars.len() && chars[end] == '-' {
-                end += 1;
-            }
-            let next_is_cli_flag = end < chars.len()
-                && chars[end].is_ascii_alphabetic()
-                && (i == 0 || chars[i - 1].is_whitespace());
-            if !next_is_cli_flag {
-                has_ascii_dash = true;
-                break;
-            }
-            i = end;
-            continue;
-        }
-        i += 1;
-    }
-    let mut parts = Vec::new();
-    if has_ascii_ellipsis {
-        parts.push("含 ASCII 省略号「...」（宜改为「……」）");
-    }
-    if has_ascii_dash {
-        parts.push("含 ASCII 连字符破折号「--」（宜改为「——」）");
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(format!("中文标点体例：{}。", parts.join("；")))
-    }
-}
-
-/// 检出已配对但同级重复嵌套的中文引号（如 `“……“……”……”` 或 `「……「……」……」`），
-/// 提示内层改用单引号 `‘’` 或双直角引号 `『』`；未配对情况由 `punctuation_mismatch` 负责，不重复报错。
-pub(super) fn detect_quote_nesting(target: &str) -> Option<String> {
-    let cleaned = strip_urls(target);
-    const QUOTES: &[(char, char, &str, &str)] =
-        &[('“', '”', "“”", "‘’"), ('「', '」', "「」", "『』")];
-    let mut nested = Vec::new();
-    for &(open, close, label, inner_hint) in QUOTES {
-        let mut depth: i32 = 0;
-        let mut max_depth: i32 = 0;
-        let mut broken = false;
-        for ch in cleaned.chars() {
-            if ch == open {
-                depth += 1;
-                if depth > max_depth {
-                    max_depth = depth;
-                }
-            } else if ch == close {
-                depth -= 1;
-                if depth < 0 {
-                    broken = true;
-                    break;
-                }
-            }
-        }
-        if !broken && depth == 0 && max_depth >= 2 {
-            nested.push(format!("同级嵌套 {label}（内层宜用 {inner_hint}）"));
-        }
-    }
-    if nested.is_empty() {
-        None
-    } else {
-        Some(format!("引号层级异常：{}。", nested.join("；")))
-    }
 }

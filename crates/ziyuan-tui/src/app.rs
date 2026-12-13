@@ -108,6 +108,13 @@ pub(crate) enum Modal {
         issues: Vec<ziyuan_app::translation::ProjectQaIssue>,
         selected: usize,
     },
+    /// 受控批量译书推演预览与指纹确认入队（`4 人工译稿` 按 `b` 打开）：只读预览，按 `y` 凭指纹入队，绝不自动执行或准奏。
+    BatchEnqueue {
+        project: String,
+        kind: ziyuan_app::translation::BatchKind,
+        limit: usize,
+        preview: ziyuan_app::translation::BatchPreview,
+    },
 }
 
 #[derive(Clone)]

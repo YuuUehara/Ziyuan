@@ -68,6 +68,73 @@ impl App {
                 }
                 return;
             }
+            Some(Modal::BatchEnqueue { .. }) => {
+                let Some(Modal::BatchEnqueue {
+                    project,
+                    kind,
+                    limit,
+                    preview,
+                }) = self.modal.take()
+                else {
+                    return;
+                };
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => {}
+                    KeyCode::Tab | KeyCode::Char('t' | 'T') => {
+                        let next_kind = match kind {
+                            ziyuan_app::translation::BatchKind::Translate => {
+                                ziyuan_app::translation::BatchKind::Review
+                            }
+                            ziyuan_app::translation::BatchKind::Review => {
+                                ziyuan_app::translation::BatchKind::Translate
+                            }
+                        };
+                        self.refresh_human_batch_preview(project, next_kind, limit);
+                    }
+                    KeyCode::Char('-') | KeyCode::Left | KeyCode::Char('h') => {
+                        let next_limit = if limit <= 5 { 1 } else { limit - 5 };
+                        self.refresh_human_batch_preview(project, kind, next_limit);
+                    }
+                    KeyCode::Char('+' | '=') | KeyCode::Right | KeyCode::Char('l') => {
+                        let next_limit = if limit == 1 {
+                            5
+                        } else {
+                            (limit + 5).min(ziyuan_app::translation::MAX_BATCH_LIMIT)
+                        };
+                        self.refresh_human_batch_preview(project, kind, next_limit);
+                    }
+                    KeyCode::Char('r' | 'R') => {
+                        self.refresh_human_batch_preview(project, kind, limit);
+                    }
+                    KeyCode::Char('y' | 'Y') => {
+                        if preview.candidates.is_empty() {
+                            self.info("当前筛选条件下没有可入队的空闲块（按 Tab 可切换批量类型）");
+                            self.modal = Some(Modal::BatchEnqueue {
+                                project,
+                                kind,
+                                limit,
+                                preview,
+                            });
+                        } else {
+                            self.confirm_human_batch_issue(
+                                project,
+                                kind,
+                                limit,
+                                preview.fingerprint,
+                            );
+                        }
+                    }
+                    _ => {
+                        self.modal = Some(Modal::BatchEnqueue {
+                            project,
+                            kind,
+                            limit,
+                            preview,
+                        });
+                    }
+                }
+                return;
+            }
             _ => {}
         }
         let count = match &self.modal {
@@ -149,7 +216,11 @@ impl App {
                 _ => {}
             },
             // 已在本函数开头处理。
-            Modal::Confirm(_) | Modal::Notice(_) | Modal::Revert(_) | Modal::Doctor(_) => {}
+            Modal::Confirm(_)
+            | Modal::Notice(_)
+            | Modal::Revert(_)
+            | Modal::Doctor(_)
+            | Modal::BatchEnqueue { .. } => {}
         }
         if key.code == KeyCode::Enter && matches!(self.modal, Some(Modal::Input { .. })) {
             self.submit_input();

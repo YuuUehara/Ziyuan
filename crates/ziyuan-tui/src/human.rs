@@ -1,7 +1,7 @@
 //! 人工译稿终端入口。业务判断全部调用应用层，与命令行同一组方法。
 use ziyuan_app::translation::{
-    BlockState, DraftParagraph, DraftSave, TargetMark, Translations, VersionState,
-    human_submit_request_id,
+    BatchKind, BatchRequest, BlockState, DEFAULT_BATCH_LIMIT, DraftParagraph, DraftSave,
+    MAX_BATCH_LIMIT, TargetMark, Translations, VersionState, human_submit_request_id,
 };
 use ziyuan_storage::{LockScope, Workspace};
 
@@ -640,6 +640,88 @@ impl App {
         self.info(format!("已跳转至 {target}（按 Enter 编辑该段）"));
     }
 
+    /// `4 人工译稿` 打开受控批量译书推演只读预览（按 `b` 触发，默认批量初译、上限 20 块）。
+    pub(crate) fn open_human_batch_preview(&mut self) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        self.refresh_human_batch_preview(project, BatchKind::Translate, DEFAULT_BATCH_LIMIT);
+    }
+
+    /// 按类型与上限刷新受控批量译书预览（纯只读，生成最新确认指纹）。
+    pub(crate) fn refresh_human_batch_preview(
+        &mut self,
+        project: String,
+        kind: BatchKind,
+        limit: usize,
+    ) {
+        let limit = limit.clamp(1, MAX_BATCH_LIMIT);
+        let req = BatchRequest {
+            kind: Some(kind),
+            chapter: None,
+            states: Vec::new(),
+            limit: Some(limit),
+        };
+        match self
+            .session
+            .preview_translation_batch(&self.config.root, &project, &req)
+        {
+            Ok(preview) => {
+                self.modal = Some(crate::app::Modal::BatchEnqueue {
+                    project,
+                    kind,
+                    limit,
+                    preview,
+                });
+            }
+            Err(error) => self.error(format!("批量推演预览失败：{error}")),
+        }
+    }
+
+    /// 凭预览指纹确认将批量清单中的空闲块入队（只入队常规译书诏令，绝不自动执行或准奏）。
+    pub(crate) fn confirm_human_batch_issue(
+        &mut self,
+        project: String,
+        kind: BatchKind,
+        limit: usize,
+        fingerprint: String,
+    ) {
+        let req = BatchRequest {
+            kind: Some(kind),
+            chapter: None,
+            states: Vec::new(),
+            limit: Some(limit.clamp(1, MAX_BATCH_LIMIT)),
+        };
+        let root = self.config.root.clone();
+        match self
+            .session
+            .issue_translation_batch(&root, &project, &req, &fingerprint)
+        {
+            Ok(outcome) => {
+                self.reload();
+                let task_count: usize = outcome.issued.iter().map(|(_, ids)| ids.len()).sum();
+                if outcome.errors.is_empty() {
+                    self.info(format!(
+                        "{}已入队：{} 块（共 {} 件诏令，按 1 回诏令页按 r 执行）",
+                        outcome.kind_label,
+                        outcome.issued.len(),
+                        task_count
+                    ));
+                } else {
+                    self.info(format!(
+                        "{}部分入队：成功 {} 块（{} 件诏令），跳过/失败 {} 块",
+                        outcome.kind_label,
+                        outcome.issued.len(),
+                        task_count,
+                        outcome.errors.len()
+                    ));
+                }
+            }
+            Err(error) => self.error(format!("批量入队失败：{error}")),
+        }
+    }
+
     fn human_target(&mut self) -> Option<(String, String)> {
         let project = self.current_human_project();
         let block = self.current_human_block();
@@ -699,6 +781,8 @@ fn qa_code_label(code: &str) -> &str {
         "punctuation_mismatch" => "标点异常",
         "ellipsis_dash_style" => "省略号/破折号",
         "quote_nesting" => "引号嵌套",
+        "cjk_spacing_anomaly" => "中排空格异常",
+        "unregistered_term_variant" => "未收录专名变体",
         other => other,
     }
 }

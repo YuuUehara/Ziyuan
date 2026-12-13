@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.53.0 — 2026-12-14
+
+- **翰林院译书打磨（词级对照 Diff、跨块专名与中排空格 QA）、TUI 受控批量推演对齐与 Web 前端彻底瘦身（零新增事件与玉玺代码）**：
+  - **确定性 QA 规则引擎拆分与进阶检查（[qa.rs](crates/ziyuan-app/src/translation/verification/qa.rs) + [qa_rules.rs](crates/ziyuan-app/src/translation/verification/qa_rules.rs)）**：将纯函数确定性检测器拆入 `qa_rules.rs`，新增两项高信噪比检查并全面接入 `KNOWN_QA_CODES`、`qa-ignore` 白名单、Web 整书质检筛选与 TUI 质检标签：
+    - `cjk_spacing_anomaly`：检出中文正文内的句内全角空格（`U+3000`，保留段首全角缩进不误报）、句内连续半角空格及中文标点旁多余半角空格；
+    - `unregistered_term_variant`：在整书 `project_qa_report` 中跨已译块扫描未收入上下文或草稿资料的高频原文专名（日语片假名／西文句中首字母大写专名），仅当各处中文译文无共同汉字双字词时发出只读变体提示（单书上限 100 条，绝不自动改稿）。
+  - **TUI「4 人工译稿」受控批量推演弹窗对齐（[human.rs](crates/ziyuan-tui/src/human.rs) + [modals.rs](crates/ziyuan-tui/src/render/modals.rs)）**：按 `b` 打开只读批量推演预览（`Tab`/`t` 切换「批量初译」与「批量双路审校」、`-/+` 调整单次上限 1–50、`r` 刷新），仅按 `y` 凭最新预览指纹确认入队（只入队常规译书诏令，绝不自动执行或准奏），与 CLI／Web 三端完全对齐。
+  - **Web 译稿版本词级对照 Diff 抽屉（[text-versions.mjs](crates/ziyuan-web/src/text-versions.mjs) + [theme.css](crates/ziyuan-web/src/theme.css)）**：`text-versions.mjs` 新增中英文混合词/字级差异引擎 `computeWordDiff`（带共同前后缀剥离与大段矩阵保护）与纯 DOM 渲染卡片（红删绿增 `<del>`/`<ins>`、字数统计与可折叠「双栏原文对照」抽屉），严守宋韵五境与玄夜暗色语义变量（`--ok`/`--bad`/`--well`/`--sheet`/`--line`）。
+  - **Web `index.html` 尾项脚本清尾与千行 `.mjs` 拆分**：从 [index.html](crates/ziyuan-web/src/index.html) 抽离 [court-shell.mjs](crates/ziyuan-web/src/court-shell.mjs) 与 [text-controller.mjs](crates/ziyuan-web/src/text-controller.mjs)（`index.html` 由 1,996 行压至 **1,034 行**，继续保持经典 `<script>` 入口以防模块异常阻断登录）；将超千行的 [neo-panel.mjs](crates/ziyuan-web/src/neo-panel.mjs)（1,156 → 494 行）与 [materials-panel.mjs](crates/ziyuan-web/src/materials-panel.mjs)（1,061 → 775 行）分别拆出 [neo-submodes.mjs](crates/ziyuan-web/src/neo-submodes.mjs) 与 [materials-assoc.mjs](crates/ziyuan-web/src/materials-assoc.mjs)，全仓全部前端 `.mjs` 单文件均控制在 780 行以内，配齐同名单测（`node --test` 增至 **205** 条）。
+- 登记次版本 `1.53.0`（序号 92，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.53.0 验收记录](docs/acceptance/1.53.0.md)。
+
 ## 1.52.0 — 2026-12-13
 
 - **翰林院译书工作台深化（受控批量推演入队、中文标点 QA 规则增强、TUI 译稿对齐）与后端七大业务单文件模块化拆分（零新增事件与玉玺代码）**：

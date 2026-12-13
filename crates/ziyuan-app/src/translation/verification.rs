@@ -84,6 +84,7 @@ pub struct SemanticCheck {
 }
 
 mod qa;
+mod qa_rules;
 #[cfg(test)]
 mod tests;
 

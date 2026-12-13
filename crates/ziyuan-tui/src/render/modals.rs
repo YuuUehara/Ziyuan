@@ -405,6 +405,105 @@ impl App {
                     &mut state,
                 );
             }
+            Modal::BatchEnqueue {
+                project,
+                limit,
+                preview,
+                ..
+            } => {
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled("类型：", Style::new().fg(GOLD)),
+                        Span::styled(format!("◀ {} ▶", preview.kind_label), Style::new().bold()),
+                        Span::raw(format!("   单次上限：{limit} 块（-/+ 调整，Tab 切换类型）"))
+                            .dim(),
+                    ]),
+                    Line::from(vec![
+                        Span::styled("预览：", Style::new().fg(GOLD)),
+                        Span::raw(format!(
+                            "符合 {} 块，本次拟入队 {} 块{} · 预计 {} 件诏令 · 原文 {} 字",
+                            preview.total_matching,
+                            preview.selected_count,
+                            if preview.truncated {
+                                "（已按上限截断）"
+                            } else {
+                                ""
+                            },
+                            preview.estimated_tasks,
+                            preview.total_source_chars
+                        )),
+                    ]),
+                    Line::from(vec![
+                        Span::styled("估算：", Style::new().fg(GOLD)),
+                        Span::raw(format!(
+                            "输入约 {} / 输出约 {} tokens（粗略参考，非账单）",
+                            preview.estimated_input_tokens, preview.estimated_output_tokens
+                        )),
+                    ]),
+                    Line::from(vec![
+                        Span::styled("指纹：", Style::new().fg(GOLD)),
+                        Span::styled(
+                            preview.fingerprint.clone(),
+                            Style::new().fg(Color::Cyan).bold(),
+                        ),
+                    ]),
+                    Line::default(),
+                ];
+                if preview.candidates.is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        "当前筛选条件下没有可入队的空闲块（按 Tab 可切换批量初译 / 双路审校）。",
+                        Style::new().fg(Color::Yellow),
+                    )));
+                } else {
+                    const MAX_PREVIEW_ROWS: usize = 10;
+                    for cand in preview.candidates.iter().take(MAX_PREVIEW_ROWS) {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("  {} ", cand.block), Style::new().fg(GOLD)),
+                            Span::raw(format!(
+                                "[{}] {} · {} 段 / {} 字",
+                                cand.state_label,
+                                cand.chapter_title,
+                                cand.paragraphs,
+                                cand.source_chars
+                            )),
+                        ]));
+                    }
+                    if preview.candidates.len() > MAX_PREVIEW_ROWS {
+                        lines.push(
+                            Line::from(format!(
+                                "  ……另余 {} 块",
+                                preview.candidates.len() - MAX_PREVIEW_ROWS
+                            ))
+                            .dim(),
+                        );
+                    }
+                }
+                lines.push(Line::default());
+                lines.push(
+                    Line::from(
+                        "仅将常规译书诏令入队，绝不自动执行或准奏；仍须批红、执行、审阅准奏与定稿。",
+                    )
+                    .dim(),
+                );
+                lines.push(
+                    Line::from(if preview.candidates.is_empty() {
+                        "Tab 切换类型 · -/+ 调上限 · r 刷新 · Esc 关闭"
+                    } else {
+                        "按 y 凭预览指纹确认入队 · Tab 切换类型 · -/+ 调上限 · Esc 关闭"
+                    })
+                    .dim(),
+                );
+                let width = 88u16.min(area.width);
+                let paragraph = Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .block(modal_block(format!("受控批量译书推演 · {project}")));
+                let height = (paragraph.line_count(width) as u16)
+                    .saturating_add(2)
+                    .min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                frame.render_widget(paragraph, popup);
+            }
         }
     }
 }

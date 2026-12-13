@@ -282,6 +282,23 @@ impl App {
             (Some(Modal::QaJump { .. }), _) => {
                 &[("↑↓", "选问题"), ("Enter", "跳转定位"), ("Esc", "关闭")]
             }
+            (Some(Modal::BatchEnqueue { preview, .. }), _) => {
+                if preview.candidates.is_empty() {
+                    &[
+                        ("Tab", "切换类型"),
+                        ("-/+", "调上限"),
+                        ("r", "刷新"),
+                        ("Esc", "关闭"),
+                    ]
+                } else {
+                    &[
+                        ("Tab", "切换类型"),
+                        ("-/+", "调上限"),
+                        ("y", "凭指纹入队"),
+                        ("Esc", "关闭"),
+                    ]
+                }
+            }
             (Some(Modal::Revert(report)), _) => {
                 let actionable =
                     report.safe && report.files.iter().any(|f| f.status == RevertStatus::Ready);
@@ -351,6 +368,7 @@ impl App {
                 ("Enter", "改当前段"),
                 ("g", "术语速查"),
                 ("Q", "整书质检跳转"),
+                ("b", "批量推演"),
                 ("s", "保存"),
                 ("u", "送审"),
                 ("a", "准奏"),

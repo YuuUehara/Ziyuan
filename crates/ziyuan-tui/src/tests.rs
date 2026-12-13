@@ -1708,3 +1708,73 @@ fn human_tab_glossary_lookup_g_and_book_qa_jump_q_work_end_to_end() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn human_tab_batch_enqueue_preview_toggle_limit_and_confirm() {
+    let (mut app, _rx, root) = temp_app("batch-enqueue");
+    let tp = ziyuan_app::text_project::TextProjects::new(&root);
+    let meta = tp
+        .create(ziyuan_app::text_project::NewProject {
+            title: "终端批量推演测试".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: ziyuan_app::text_project::Provenance {
+                source: "local".into(),
+                rights: "owned".into(),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let ch1 = root.join("ch1.txt");
+    let ch2 = root.join("ch2.txt");
+    std::fs::write(&ch1, "第一章。").unwrap();
+    std::fs::write(&ch2, "第二章。").unwrap();
+    let _proj = tp.import(&meta.id, &[ch1, ch2]).unwrap();
+
+    // 切到 4 人工译稿，按 b 打开受控批量推演只读预览（默认批量初译、上限 20）。
+    press(&mut app, "4b");
+    assert!(matches!(
+        app.modal,
+        Some(Modal::BatchEnqueue {
+            kind: ziyuan_app::translation::BatchKind::Translate,
+            limit: 20,
+            ..
+        })
+    ));
+    let before_tasks = app.court().tasks().count();
+    let scr = screen_at(&app, 120, 32);
+    assert!(scr.contains("受控批量译书推演"), "{scr}");
+    assert!(scr.contains("批量初译"), "{scr}");
+    assert!(scr.contains("拟入队 2 块"), "{scr}");
+
+    // 按 - 调整上限：20 -> 15 -> 10 -> 5 -> 1，此时应仅选中 1 块且截断。
+    press(&mut app, "----");
+    assert!(matches!(
+        app.modal,
+        Some(Modal::BatchEnqueue { limit: 1, .. })
+    ));
+    let limited_scr = screen_at(&app, 120, 32);
+    assert!(limited_scr.contains("拟入队 1 块"), "{limited_scr}");
+
+    // 按 t 切换为批量双路审校（无已准奏块，候选为空，按 y 绝不入队）。
+    press(&mut app, "t");
+    assert!(matches!(
+        app.modal,
+        Some(Modal::BatchEnqueue {
+            kind: ziyuan_app::translation::BatchKind::Review,
+            ..
+        })
+    ));
+    press(&mut app, "y");
+    assert_eq!(app.court().tasks().count(), before_tasks);
+    assert!(matches!(app.modal, Some(Modal::BatchEnqueue { .. })));
+
+    // 切回批量初译并按 y 凭预览指纹确认入队 1 块（仅入队，不执行不准奏）。
+    press(&mut app, "ty");
+    assert!(app.modal.is_none());
+    assert_eq!(app.court().tasks().count(), before_tasks + 1);
+    let status_text = app.status.as_ref().map(|(s, _)| s.as_str()).unwrap_or("");
+    assert!(status_text.contains("已入队：1 块"), "{status_text}");
+
+    let _ = std::fs::remove_dir_all(root);
+}

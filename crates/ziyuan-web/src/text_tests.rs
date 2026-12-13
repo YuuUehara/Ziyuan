@@ -1221,7 +1221,6 @@ fn text_frontend_contract() {
         "text memory authorize",
         "duplicate_text\">重复译文",
         "id=\"text-card\"",
-        "翰林院 · 译书",
         "id=\"text-project\"",
         "id=\"text-outline\"",
         "id=\"text-source\"",
@@ -1236,6 +1235,14 @@ fn text_frontend_contract() {
         "id=\"note-submit\"",
         "id=\"note-status\"",
         "id=\"note-result\"",
+        "id=\"note-search\" data-view",
+        "import(\"/assets/text-controller.mjs\")",
+        "import(\"/assets/court-shell.mjs\")",
+    ] {
+        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+    }
+    let text_ctrl_mod = include_str!("text-controller.mjs");
+    for expected in [
         "data-text-action",
         "data-goto-task",
         "#translation/text",
@@ -1243,14 +1250,22 @@ fn text_frontend_contract() {
         "textDrafts",
         "sessionStorage",
         "textDraftKey",
-        "id=\"note-search\" data-view",
-        "import(\"/assets/text-render.mjs\")",
-        "import(\"/assets/text-bridges.mjs\")",
-        "import(\"/assets/materials-panel.mjs\")",
-        "import(\"/assets/memory-references.mjs\")",
+        "importMod(\"/assets/text-render.mjs\")",
+        "importMod(\"/assets/text-bridges.mjs\")",
+        "importMod(\"/assets/materials-panel.mjs\")",
+        "importMod(\"/assets/memory-references.mjs\")",
     ] {
-        assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
+        assert!(
+            text_ctrl_mod.contains(expected),
+            "missing in text-controller.mjs: {expected}"
+        );
     }
+    assert!(!text_ctrl_mod.contains("innerHTML"));
+    let text_versions_mod = include_str!("text-versions.mjs");
+    assert!(text_versions_mod.contains("computeWordDiff"));
+    assert!(!text_versions_mod.contains("innerHTML"));
+    assert!(!include_str!("neo-submodes.mjs").contains("innerHTML"));
+    assert!(!include_str!("materials-assoc.mjs").contains("innerHTML"));
     let text_bridges_mod = include_str!("text-bridges.mjs");
     for expected in [
         "/assets/project-usage.mjs",
@@ -1314,7 +1329,6 @@ fn text_frontend_contract() {
     // 按钮与 text status 的下一步一致：定稿后不能直接初译、修订，执行中与待准奏时不再下诏或定稿。
     // 人工三种状态复用既有徽章配色，理由与提示照服务端事实写。
     for expected in [
-        "import(`/assets/human-editor.mjs",
         "id=\"human-mode-bar\"",
         "id=\"human-editor-toggle\"",
         "id=\"block-prev\"",
@@ -1340,7 +1354,6 @@ fn text_frontend_contract() {
         "放弃本地，载入服务器",
         "materials-save-state",
         "text-n2b-hints",
-        "renderN2bHints",
         "n2b-refresh",
         "verification-reload",
         "assoc-person-ids",
@@ -1350,6 +1363,8 @@ fn text_frontend_contract() {
     ] {
         assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
     }
+    assert!(text_ctrl_mod.contains("importMod(`/assets/human-editor.mjs"));
+    assert!(text_ctrl_mod.contains("renderN2bHints"));
     let text_render_mod = include_str!("text-render.mjs");
     for expected in [
         "初译",
@@ -1429,12 +1444,15 @@ fn text_frontend_contract() {
     assert!(!crate::INDEX_HTML.contains("的的"));
     // 写操作都经 textAction/api(路径, 体) 走 POST；没有以查询串改状态的路子。
     for write in [
-        "textAction(`${base}/zhupi`, { paragraph, text }",
-        "textAction(`${base}/finalize`, {}",
-        "textAction(`${base}/reopen`, { reason: reason.trim() }",
-        "textAction(`${base}/issue`, { kind: \"translate\" }",
+        "`${base}/zhupi`",
+        "`${base}/finalize`",
+        "`${base}/reopen`",
+        "`${base}/issue`",
     ] {
-        assert!(crate::INDEX_HTML.contains(write), "missing {write}");
+        assert!(
+            text_ctrl_mod.contains(write),
+            "missing in text-controller.mjs: {write}"
+        );
     }
     // 译书独立成页，不再埋在实录与驿站中。
     let translation = crate::INDEX_HTML

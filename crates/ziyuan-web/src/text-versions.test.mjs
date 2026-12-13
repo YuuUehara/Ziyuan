@@ -4,6 +4,9 @@ import {
   versionStateLabel,
   formatVersionOptionLabel,
   formatVersionDiffChange,
+  tokenizeForDiff,
+  computeWordDiff,
+  diffCharStats,
   renderVersionDiffView,
   createTextVersionsController,
 } from "./text-versions.mjs";
@@ -15,6 +18,7 @@ function makeDoc() {
     const el = {
       tagName: tag.toUpperCase(),
       id,
+      className: "",
       value: "",
       disabled: false,
       textContent: "",
@@ -50,6 +54,13 @@ function makeDoc() {
   };
 }
 
+function collectText(node) {
+  if (!node) return "";
+  if (typeof node === "string") return node;
+  if (!node.children?.length) return node.textContent || "";
+  return node.children.map(collectText).join("");
+}
+
 test("versionStateLabel and formatVersionDiffChange render readable Chinese labels safely", () => {
   assert.equal(versionStateLabel("draft"), "草稿");
   assert.equal(versionStateLabel("finalized"), "定稿");
@@ -70,7 +81,25 @@ test("versionStateLabel and formatVersionDiffChange render readable Chinese labe
   );
 });
 
-test("renderVersionDiffView uses textContent without HTML parsing", () => {
+test("computeWordDiff highlights fine-grained CJK/English word changes and respects matrix guard", () => {
+  assert.deepEqual(tokenizeForDiff("Rust 译稿"), ["Rust", " ", "译", "稿"]);
+  const ops = computeWordDiff("清晨薄雾笼罩长安。", "清晨微风拂过长安。");
+  assert.deepEqual(ops, [
+    { kind: "equal", text: "清晨" },
+    { kind: "del", text: "薄雾笼罩" },
+    { kind: "ins", text: "微风拂过" },
+    { kind: "equal", text: "长安。" },
+  ]);
+  assert.deepEqual(diffCharStats(ops), { removed: 4, added: 4 });
+
+  const fallback = computeWordDiff("甲乙丙丁", "戊己庚辛", 2);
+  assert.deepEqual(fallback, [
+    { kind: "del", text: "甲乙丙丁" },
+    { kind: "ins", text: "戊己庚辛" },
+  ]);
+});
+
+test("renderVersionDiffView builds pure-DOM word diff cards with XSS safety and dual-column drawer", () => {
   const doc = makeDoc();
   const host = doc.makeEl("div", "version-diff");
   const status = doc.makeEl("p", "version-status");
@@ -78,14 +107,35 @@ test("renderVersionDiffView uses textContent without HTML parsing", () => {
     doc,
     host,
     statusEl: status,
+    formatLocation: (id) => `第1段(${id})`,
     result: {
       against: "draft",
-      changes: [{ paragraph: "p1", kind: "added", new: "<img src=x onerror=alert(1)>" }],
+      changes: [
+        { paragraph: "p1", kind: "added", new: "<img src=x onerror=alert(1)>" },
+        { paragraph: "p2", kind: "changed", old: "旧句长安", new: "新句长安" },
+        { paragraph: "p3", kind: "markup" },
+      ],
     },
   });
-  assert.match(status.textContent, /1 处差异（对比草稿/);
-  assert.equal(host.children.length, 1);
-  assert.equal(host.children[0].textContent, "p1 · 新增：<img src=x onerror=alert(1)>");
+  assert.match(status.textContent, /3 处差异（对比草稿/);
+  assert.equal(host.children.length, 3);
+  const addedCard = host.children[0];
+  assert.equal(addedCard.tagName, "ARTICLE");
+  assert.equal(addedCard.children[1].children[0].tagName, "INS");
+  assert.equal(addedCard.children[1].children[0].textContent, "<img src=x onerror=alert(1)>");
+
+  const changedCard = host.children[1];
+  assert.equal(changedCard.children[0].children[1].textContent, "-1 / +1 字");
+  const inline = changedCard.children[1];
+  assert.equal(inline.children[0].tagName, "DEL");
+  assert.equal(inline.children[0].textContent, "旧");
+  assert.equal(inline.children[1].tagName, "INS");
+  assert.equal(inline.children[1].textContent, "新");
+  assert.equal(inline.children[2].tagName, "SPAN");
+  assert.equal(inline.children[2].textContent, "句长安");
+  const pairDrawer = changedCard.children[2];
+  assert.equal(pairDrawer.tagName, "DETAILS");
+  assert.match(collectText(pairDrawer), /快照旧稿旧句长安当前草稿新句长安/);
 });
 
 test("createTextVersionsController reverses list order, enforces viewer read-only, and confirms prune", async () => {
@@ -136,6 +186,14 @@ test("createTextVersionsController reverses list order, enforces viewer read-onl
   viewer = false;
   ctrl.renderButtons();
   assert.equal(doc.byId.get("version-save").disabled, false);
+
+  // 背景轮询刷新时若快照列表未变，应保留用户已选快照与打开的差异视图。
+  list.value = "v1";
+  doc.byId.get("version-diff").append(doc.makeEl("article"));
+  await ctrl.load();
+  assert.equal(list.value, "v1");
+  assert.equal(doc.byId.get("version-diff").children.length, 1);
+
   await ctrl.prune();
   assert.match(doc.byId.get("version-status").textContent, /^共 2 份/);
   assert.ok(calls.some(([p, b]) => p.endsWith("/versions/prune") && b?.dry_run === false));

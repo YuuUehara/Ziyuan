@@ -1,6 +1,6 @@
-use super::qa::{
-    detect_ellipsis_dash_style, detect_punctuation_mismatch, detect_quote_nesting,
-    detect_source_script_leak, format_number_mismatch,
+use super::qa_rules::{
+    detect_cjk_spacing_anomaly, detect_ellipsis_dash_style, detect_punctuation_mismatch,
+    detect_quote_nesting, detect_source_script_leak, format_number_mismatch,
 };
 
 #[test]
@@ -229,6 +229,110 @@ fn project_qa_report_summarizes_translated_untranslated_and_issues() {
         t.qa(&meta.id, &b3.block_id).unwrap().issues[0].code,
         "no_translation"
     );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn detects_cjk_spacing_anomalies_without_flagging_paragraph_indent() {
+    // 段首全角缩进与常规中英混排单个空格合法。
+    assert!(detect_cjk_spacing_anomaly("　　清晨的薄雾笼罩了长安城。").is_none());
+    assert!(detect_cjk_spacing_anomaly("他翻开了 Rust 手册，仔细核对。").is_none());
+    assert!(detect_cjk_spacing_anomaly("参见 https://example.com/a%20b 即可。").is_none());
+    assert!(detect_cjk_spacing_anomaly("hello  world").is_none());
+
+    let fw = detect_cjk_spacing_anomaly("清晨的薄雾　笼罩了长安城。").unwrap();
+    assert!(fw.contains("全角空格"), "{fw}");
+    let dbl = detect_cjk_spacing_anomaly("他停下脚步，  回头望去。").unwrap();
+    assert!(dbl.contains("连续半角空格"), "{dbl}");
+    let punct_before = detect_cjk_spacing_anomaly("今晚月色真美 ，可惜风大。").unwrap();
+    assert!(punct_before.contains("中文标点旁"), "{punct_before}");
+    let punct_after = detect_cjk_spacing_anomaly("他说：「 我们出发吧。」").unwrap();
+    assert!(punct_after.contains("中文标点旁"), "{punct_after}");
+}
+
+#[test]
+fn project_qa_detects_cross_block_unregistered_term_variants_and_honors_ignore() {
+    let dir = std::env::temp_dir().join(format!(
+        "ziyuan-qa-variants-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tp = crate::text_project::TextProjects::new(&dir);
+    let meta = tp
+        .create(crate::text_project::NewProject {
+            title: "跨块专名变体示例".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: crate::text_project::Provenance {
+                source: "local".into(),
+                rights: "owned".into(),
+                author: String::new(),
+                version: String::new(),
+                date: String::new(),
+                scope: String::new(),
+            },
+        })
+        .unwrap();
+    let ch1 = dir.join("ch1.txt");
+    let ch2 = dir.join("ch2.txt");
+    // アルカディア 译法分歧（阿卡迪亚 vs 理想乡），アリス 译法一致（爱丽丝），不误报后者。
+    std::fs::write(&ch1, "アルカディアへ向かう。\n\nアリスは笑った。").unwrap();
+    std::fs::write(&ch2, "アルカディアは遠い。\n\nアリスが走った。").unwrap();
+    let project = tp.import(&meta.id, &[ch1, ch2]).unwrap();
+    let b1 = &project.chapters[0].blocks[0];
+    let b2 = &project.chapters[1].blocks[0];
+
+    for (blk, zh_p1, zh_p2) in [
+        (b1, "启程前往阿卡迪亚。", "爱丽丝笑了。"),
+        (b2, "理想乡仍在远方。", "爱丽丝奔跑起来。"),
+    ] {
+        let bdir = dir.join(super::super::block_dir_rel(&meta.id, &blk.block_id));
+        std::fs::create_dir_all(&bdir).unwrap();
+        let zh = serde_json::json!({
+            "schema_version": blk.schema_version,
+            "block_id": blk.block_id,
+            "paragraphs": [
+                { "id": blk.paragraphs[0].id, "text": zh_p1 },
+                { "id": blk.paragraphs[1].id, "text": zh_p2 }
+            ]
+        });
+        std::fs::write(
+            dir.join(super::super::output_rel(&meta.id, &blk.block_id)),
+            serde_json::to_vec_pretty(&zh).unwrap(),
+        )
+        .unwrap();
+    }
+
+    let t = super::Translations::new(&dir);
+    let report = t.project_qa_report(&meta.id, None).unwrap();
+    assert_eq!(report.summary.total_issues, 1);
+    assert_eq!(report.by_code.get("unregistered_term_variant"), Some(&1));
+    assert_eq!(report.issues[0].code, "unregistered_term_variant");
+    assert_eq!(report.issues[0].block, b2.block_id);
+    assert!(
+        report.issues[0].message.contains("アルカディア"),
+        "{}",
+        report.issues[0].message
+    );
+    assert!(!report.issues[0].message.contains("アリス"));
+
+    // 标记忽略后整书问题清零并计入 ignored_issues。
+    t.add_qa_ignore(
+        &meta.id,
+        &b2.block_id,
+        &b2.paragraphs[0].id,
+        "unregistered_term_variant",
+        "此处有意意译",
+    )
+    .unwrap();
+    let after_ignore = t.project_qa_report(&meta.id, None).unwrap();
+    assert_eq!(after_ignore.summary.total_issues, 0);
+    assert_eq!(after_ignore.summary.ignored_issues, 1);
+    assert_eq!(after_ignore.summary.clean_blocks, 2);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

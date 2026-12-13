@@ -1356,10 +1356,50 @@ body.pivotal-mode .hall { max-width: 1360px; }
 }
 .reading-issue-box input { flex: 1 1 160px; min-width: 140px; }
 
+/* 译稿版本词级对照 Diff 抽屉（严守宋韵五境与玄夜暗色语义变量） */
+.vdiff-item {
+  margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line);
+  border-left: 3px solid var(--gold); border-radius: var(--radius);
+  background: var(--sheet); color: var(--ink);
+}
+.vdiff-item.vdiff-kind-added { border-left-color: var(--ok); }
+.vdiff-item.vdiff-kind-removed { border-left-color: var(--bad); }
+.vdiff-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 6px; font-size: 12.5px; color: var(--muted);
+}
+.vdiff-loc { font-family: var(--serif); font-weight: 600; color: var(--ink); }
+.vdiff-stats { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.vdiff-inline {
+  padding: 7px 9px; border-radius: var(--radius); background: var(--well);
+  line-height: 1.75; white-space: pre-wrap; word-break: break-word; color: var(--ink);
+}
+.vdiff-del {
+  background: color-mix(in srgb, var(--bad) 20%, transparent);
+  color: var(--bad); text-decoration: line-through; padding: 0 2px; border-radius: 2px;
+}
+.vdiff-ins {
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--ok); text-decoration: none; font-weight: 500; padding: 0 2px; border-radius: 2px;
+}
+.vdiff-pair { margin-top: 6px; font-size: 12.5px; }
+.vdiff-pair summary { cursor: pointer; color: var(--muted); user-select: none; }
+.vdiff-pair-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 6px;
+}
+.vdiff-col {
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--well);
+}
+.vdiff-col strong { display: block; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+.vdiff-col p { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
+.vdiff-col-old { border-left: 2px solid var(--bad); }
+.vdiff-col-new { border-left: 2px solid var(--ok); }
+
 @media (max-width: 980px) {
   .neo-pillars, .neo-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .neo-grid-two { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
-  .neo-pillars, .neo-tabs, .neo-hall-matrix, .neo-gov-modes, .neo-gov-actions { grid-template-columns: minmax(0, 1fr); }
+  .neo-pillars, .neo-tabs, .neo-hall-matrix, .neo-gov-modes, .neo-gov-actions, .vdiff-pair-grid { grid-template-columns: minmax(0, 1fr); }
 }

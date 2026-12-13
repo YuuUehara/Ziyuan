@@ -20,10 +20,12 @@ test("entry exports the same mount and model used by the page", () => {
 test("page imports the actual editor, uses a persistent host and retains API conflict bodies", async () => {
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
   const css=await readFile(new URL("./theme.css",import.meta.url),"utf8");
+  const textCtrl=await readFile(new URL("./text-controller.mjs",import.meta.url),"utf8");
   const importExport=await readFile(new URL("./text-import-export.mjs",import.meta.url),"utf8");
   assert.match(html,/href="\/theme\.css"/);
-  assert.match(html,/import\(`\/assets\/human-editor\.mjs/);
-  assert.match(html,/import\("\/assets\/text-import-export\.mjs"\)/);
+  assert.match(html,/import\("\/assets\/text-controller\.mjs"\)/);
+  assert.match(textCtrl,/importMod\(`\/assets\/human-editor\.mjs/);
+  assert.match(textCtrl,/importMod\("\/assets\/text-import-export\.mjs"\)/);
   assert.ok(!html.includes('<script type="module">'), "page script must stay classic so a failed module load cannot break login");
   assert.match(html,/id="text-human-editor"/);
   assert.match(html,/id="text-model-drawer"/);
@@ -33,7 +35,7 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.match(html,/error\.body = data/);
   assert.match(html,/error\.current = data\.current/);
   assert.ok(!html.includes("Web 尚未开放人工"));
-  assert.match(html,/humanEditor\.update\(/);
+  assert.match(textCtrl,/humanEditor\.update\(/);
   assert.match(importExport,/定稿可选 TXT、Markdown 或 HTML/);
   assert.match(importExport,/value="html"[^>]*>HTML（保留文学标记）/);
   assert.match(importExport,/格式与编排只用于导出定稿/);
@@ -49,8 +51,9 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.match(importExport,/data-import-remove="/);
   assert.match(html,/id="text-project-qa"/);
   assert.match(html,/id="project-qa-run"/);
-  assert.match(html,/enableTmSuggest:\s*true/);
+  assert.match(textCtrl,/enableTmSuggest:\s*true/);
   assert.match(css,/\.human-tm-suggest\s*\{/);
+  assert.match(css,/\.vdiff-inline\s*\{/);
 });
 test("whole draft limits include readings and every paragraph", () => {
   const paragraphs = ["a", "b"].map((id) => ({ id, text: "字", marks: Array.from({ length: 2049 }, () => ({start:0,end:1,kind:"strong"})) }));
