@@ -9,6 +9,7 @@ use std::path::Path;
 mod jvm_config;
 mod other_langs;
 mod rust_jsts;
+mod scripts_style;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +62,10 @@ pub(super) enum Language {
     Java,
     CSharp,
     Toml,
+    Sql,
+    Yaml,
+    Shell,
+    Css,
     Markdown,
 }
 
@@ -76,6 +81,10 @@ impl Language {
             "java" => Some(Self::Java),
             "cs" => Some(Self::CSharp),
             "toml" => Some(Self::Toml),
+            "sql" => Some(Self::Sql),
+            "yml" | "yaml" => Some(Self::Yaml),
+            "sh" | "bash" | "zsh" | "ps1" => Some(Self::Shell),
+            "css" | "scss" => Some(Self::Css),
             "md" | "markdown" => Some(Self::Markdown),
             _ => None,
         }
@@ -91,6 +100,10 @@ impl Language {
             Self::Java => "Java",
             Self::CSharp => "C#",
             Self::Toml => "TOML",
+            Self::Sql => "SQL",
+            Self::Yaml => "YAML",
+            Self::Shell => "Shell",
+            Self::Css => "CSS/SCSS",
             Self::Markdown => "Markdown",
         }
     }
@@ -142,6 +155,10 @@ pub(super) fn extract(lang: Language, text: &str) -> Vec<Symbol> {
         Language::Java => jvm_config::extract_java(text),
         Language::CSharp => jvm_config::extract_csharp(text),
         Language::Toml => jvm_config::extract_toml(text),
+        Language::Sql => scripts_style::extract_sql(text),
+        Language::Yaml => scripts_style::extract_yaml(text),
+        Language::Shell => scripts_style::extract_shell(text),
+        Language::Css => scripts_style::extract_css(text),
         Language::Markdown => other_langs::extract_markdown(text),
     }
 }
@@ -200,13 +217,19 @@ pub(super) fn strip_code_lines(path: &Path, text: &str) -> Vec<String> {
                 .map(|line| lex.strip_line_with_pad(line, false, true, true))
                 .collect()
         }
-        Some(Language::CCpp | Language::Java | Language::CSharp) => {
+        Some(Language::CCpp | Language::Java | Language::CSharp | Language::Css) => {
             let mut lex = BraceLexState::default();
             text.lines()
                 .map(|line| lex.strip_line_with_pad(line, false, false, true))
                 .collect()
         }
-        Some(Language::Python | Language::Toml) => {
+        Some(Language::Sql) => {
+            let mut in_block = false;
+            text.lines()
+                .map(|line| scripts_style::strip_sql_line_with_pad(line, &mut in_block))
+                .collect()
+        }
+        Some(Language::Python | Language::Toml | Language::Yaml | Language::Shell) => {
             let mut triple = None;
             text.lines()
                 .map(|line| other_langs::strip_python_line_with_pad(line, &mut triple, true))

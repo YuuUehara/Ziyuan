@@ -168,6 +168,7 @@ fn agent_backend_reads_project_through_api() {
             "find_symbols",
             "find_references",
             "symbol_impact",
+            "rank_code",
             "search_records"
         ]
     );

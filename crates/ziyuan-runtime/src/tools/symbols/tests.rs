@@ -397,3 +397,106 @@ path = \"src/main.rs\"
         ]
     );
 }
+
+#[test]
+fn sql_yaml_shell_and_css_extract_symbols_and_spans() {
+    let sql = "\
+-- CREATE TABLE commented (id INT);
+CREATE TABLE IF NOT EXISTS users (
+    id BIGINT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE OR REPLACE FUNCTION get_user(uid BIGINT) RETURNS TEXT AS $$
+BEGIN
+    RETURN 'ok';
+END;
+$$;
+CREATE UNIQUE INDEX idx_users_name ON users (name);
+";
+    let sql_syms: Vec<_> = extract(Language::Sql, sql)
+        .into_iter()
+        .map(|s| (s.kind, s.name, s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        sql_syms,
+        vec![
+            ("struct", "users".into(), 2, 5),
+            ("fn", "get_user".into(), 6, 8),
+            ("const", "idx_users_name".into(), 11, 11),
+        ]
+    );
+
+    let yaml = "\
+name: CI
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          fake_key: ignored
+  audit:
+    runs-on: ubuntu-latest
+";
+    let yaml_syms: Vec<_> = extract(Language::Yaml, yaml)
+        .into_iter()
+        .map(|s| (s.kind, s.qualified_name(), s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        yaml_syms,
+        vec![
+            ("heading", "name".into(), 1, 1),
+            ("heading", "jobs".into(), 2, 9),
+            ("heading", "jobs > check".into(), 3, 7),
+            ("heading", "jobs > audit".into(), 8, 9),
+        ]
+    );
+
+    let sh = "\
+# function commented() {}
+export APP_ENV=prod
+deploy_all() {
+    echo ok
+}
+function Invoke-Verify {
+    Write-Output 1
+}
+";
+    let sh_syms: Vec<_> = extract(Language::Shell, sh)
+        .into_iter()
+        .map(|s| (s.kind, s.name, s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        sh_syms,
+        vec![
+            ("var", "APP_ENV".into(), 2, 2),
+            ("fn", "deploy_all".into(), 3, 5),
+            ("fn", "Invoke-Verify".into(), 6, 8),
+        ]
+    );
+
+    let css = "\
+/* .commented { color: red; } */
+:root {
+    --ink: #222;
+}
+@media (max-width: 900px) {
+    .card { padding: 8px; }
+}
+@mixin pill-border {
+    border-radius: 6px;
+}
+";
+    let css_syms: Vec<_> = extract(Language::Css, css)
+        .into_iter()
+        .map(|s| (s.kind, s.name, s.line, s.end_line))
+        .collect();
+    assert_eq!(
+        css_syms,
+        vec![
+            ("heading", ":root".into(), 2, 4),
+            ("var", "--ink".into(), 3, 3),
+            ("heading", "@media (max-width: 900px)".into(), 5, 7),
+            ("fn", "pill-border".into(), 8, 10),
+        ]
+    );
+}

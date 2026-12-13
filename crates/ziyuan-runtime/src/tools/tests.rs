@@ -478,11 +478,13 @@ fn seal_limits_tools_and_scope() {
         names,
         [
             "read_file",
+            "read_files",
             "list_files",
             "file_outline",
             "vcs_status",
             "vcs_diff",
-            "vcs_log"
+            "vcs_log",
+            "vcs_blame"
         ]
     );
     assert!(only_read[0].execute(r#"{"path":"src/main.rs"}"#).is_ok());
@@ -2129,6 +2131,84 @@ fn staged_diff_stat_only_and_search_code_exclude_glob() {
     let full = get("staged_diff").execute(r#"{}"#).unwrap();
     assert!(full.contains("〔暂存奏本预览：共 3 个文件"), "{full}");
     assert!(full.contains("@@ "), "{full}");
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn batch_read_files_and_rank_code_respect_scope_staged_and_gitignore() {
+    let dir = workspace("batch-rank");
+    let root = dir.join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join(".gitignore"), "src/ignored.rs\n").unwrap();
+    fs::write(
+        root.join("src/auth.rs"),
+        "pub fn issue_session() -> &'static str {\n    \"login-token\"\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/ignored.rs"),
+        "pub fn issue_session_ignored() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/notes.md"),
+        "issue_session is a historical note, not executable code.\n",
+    )
+    .unwrap();
+    fs::write(root.join(".env"), "SECRET_TOKEN=never-leak\n").unwrap();
+
+    let s = seal(
+        &[
+            Capability::ReadFile,
+            Capability::SearchCode,
+            Capability::WriteFile,
+        ],
+        &["."],
+    );
+    let sealed = sealed_tools(&root, &s, None).unwrap();
+    let get = |name: &str| sealed.tools.iter().find(|t| t.spec().name == name).unwrap();
+
+    // 1. read_files 支持多文件与行号窗口，暂存改动优先，拒绝禁区 .env。
+    get("write_file")
+        .execute(r#"{"path":"src/staged_new.rs","content":"line1\nline2\nline3\n"}"#)
+        .unwrap();
+    let batch = get("read_files")
+        .execute(r#"{"files":[{"path":"src/auth.rs","offset":1,"end_line":2},{"path":"src/staged_new.rs","offset":2,"lines":2}],"line_numbers":true}"#)
+        .unwrap();
+    assert!(batch.contains("=== [1/2] src/auth.rs ==="), "{batch}");
+    assert!(batch.contains("1 | pub fn issue_session"), "{batch}");
+    assert!(batch.contains("=== [2/2] src/staged_new.rs ==="), "{batch}");
+    assert!(batch.contains("2 | line2"), "{batch}");
+    assert!(batch.contains("3 | line3"), "{batch}");
+    assert!(
+        get("read_files")
+            .execute(r#"{"files":[{"path":"src/auth.rs"},{"path":".env"}]}"#)
+            .is_err()
+    );
+    assert!(get("read_files").execute(r#"{"files":[]}"#).is_err());
+
+    // 2. rank_code 符号＋BM25 排序：可执行代码实现排在说明文档前，自然语言命中 auth.rs，默认尊重 .gitignore。
+    let ranked = get("rank_code")
+        .execute(r#"{"query":"where is the login credential issued"}"#)
+        .unwrap();
+    let first_line = ranked.lines().nth(1).unwrap_or("");
+    assert!(first_line.starts_with("1. src/auth.rs:1 "), "{ranked}");
+    assert!(!ranked.contains("src/ignored.rs"), "{ranked}");
+    assert!(!ranked.contains(".env"), "{ranked}");
+
+    let ambig = get("rank_code")
+        .execute(r#"{"query":"issue_session"}"#)
+        .unwrap();
+    let auth_pos = ambig.find("src/auth.rs").expect("auth hit");
+    let notes_pos = ambig.find("docs/notes.md").expect("notes hit");
+    assert!(auth_pos < notes_pos, "实现应排在说明前：\n{ambig}");
+
+    let with_ignored = get("rank_code")
+        .execute(r#"{"query":"issue_session_ignored","respect_gitignore":false}"#)
+        .unwrap();
+    assert!(with_ignored.contains("src/ignored.rs"), "{with_ignored}");
 
     fs::remove_dir_all(dir).unwrap();
 }

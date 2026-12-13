@@ -373,6 +373,16 @@ fn read_window(
     lines: Option<i64>,
     line_numbers: bool,
 ) -> Result<String, BoxError> {
+    read_window_bounded(text, offset, lines, line_numbers, MAX_READ_BYTES)
+}
+
+pub(super) fn read_window_bounded(
+    text: &str,
+    offset: Option<i64>,
+    lines: Option<i64>,
+    line_numbers: bool,
+    max_bytes: usize,
+) -> Result<String, BoxError> {
     let start = match offset.unwrap_or(1) {
         n if n < 1 => return Err("offset 从 1 起".into()),
         n => usize::try_from(n).map_err(|_| "offset 过大")?,
@@ -410,8 +420,8 @@ fn read_window(
         } else {
             raw_piece
         };
-        if body.len() + piece.len() > MAX_READ_BYTES {
-            let room = MAX_READ_BYTES.saturating_sub(body.len());
+        if body.len() + piece.len() > max_bytes {
+            let room = max_bytes.saturating_sub(body.len());
             if room == 0 {
                 break;
             }
@@ -425,7 +435,7 @@ fn read_window(
     }
     let more = byte_cut || end < total;
     let tail = if byte_cut {
-        format!("已按 {MAX_READ_BYTES} 字节截断，后面还有")
+        format!("已按 {max_bytes} 字节截断，后面还有")
     } else if more {
         "后面还有".into()
     } else {

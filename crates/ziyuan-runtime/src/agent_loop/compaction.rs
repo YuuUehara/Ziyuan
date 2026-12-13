@@ -8,8 +8,10 @@ use super::{COMPACT_ACK, Message, ToolSpec};
 
 /// 节略时原样保留的最近几份工具输出。
 const KEEP_RECENT_OUTPUTS: usize = 4;
-/// 节略后每份工具输出保留的开头字数。
+/// 普通旧工具输出节略后保留的开头字数。
 const ABRIDGED_HEAD: usize = 200;
+/// 高价值输出（测试诊断、暂存 diff、写报错等）迫不得已节略时保留的开头字数。
+const HIGH_PRIORITY_ABRIDGED_HEAD: usize = 600;
 /// 二阶段轮次压缩时原样保留的最近完整轮次数。
 const KEEP_RECENT_TURNS: usize = 4;
 /// 二阶段轮次压缩至少一次折叠的较早轮次数（避免单轮抖动）。
@@ -44,18 +46,42 @@ pub fn estimate_tokens(messages: &[Message], tools: &[ToolSpec]) -> u64 {
     messages + tools
 }
 
-/// 节略：对话估算超过 `limit` 时，从最早的起把工具输出压成开头一段（仍包在外来文书边界内），
-/// 最近 [`KEEP_RECENT_OUTPUTS`] 份不动。不调用模型。返回节略的份数。
+/// 节略：对话估算超过 `limit` 时，按工具价值分三档优先压缩可重读的大段输出，
+/// 最近 [`KEEP_RECENT_OUTPUTS`] 份不动，仍包在外来文书边界内，不调用模型。返回节略的份数。
+///
+/// 优先级（数字越小越先被节略）：
+/// - 0：易重读的大段只读输出（`read_file`、`read_files`、`list_files`、`vcs_log`、`vcs_blame`）
+/// - 1：中等价值检索／结构／外藩输出（`search_code`、`rank_code`、`file_outline`、`find_*`、`symbol_impact` 等）
+/// - 2：高价值验功与暂存／错误现场（`run_tests`、`staged_diff`、写工具与任意 `tool error:`，迫不得已压缩时多留 600 字）
 pub fn abridge(messages: &mut [Message], tools: &[ToolSpec], limit: u64, nonce: &str) -> usize {
-    let outputs: Vec<usize> = messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| matches!(m, Message::ToolOutput { .. }))
-        .map(|(i, _)| i)
-        .collect();
+    use std::collections::HashMap;
+
+    let mut call_names: HashMap<String, String> = HashMap::new();
+    let mut outputs: Vec<(usize, u8)> = Vec::new();
+    for (idx, msg) in messages.iter().enumerate() {
+        match msg {
+            Message::ToolCall { id, name, .. } => {
+                call_names.insert(id.clone(), name.clone());
+            }
+            Message::ToolOutput { call_id, output } => {
+                let inner = guard::unfence(output, nonce);
+                let tool_name = call_names.get(call_id).map(String::as_str).unwrap_or("");
+                let tier = output_retention_tier(tool_name, inner);
+                outputs.push((idx, tier));
+            }
+            _ => {}
+        }
+    }
     let old = outputs.len().saturating_sub(KEEP_RECENT_OUTPUTS);
+    // 先按优先级低 -> 高排序，同优先级保持从最早到较新顺序。
+    let mut candidates: Vec<(u8, usize)> = outputs[..old]
+        .iter()
+        .map(|&(idx, tier)| (tier, idx))
+        .collect();
+    candidates.sort_by_key(|&(tier, idx)| (tier, idx));
+
     let mut abridged = 0;
-    for &index in &outputs[..old] {
+    for (tier, index) in candidates {
         if estimate_tokens(messages, tools) <= limit {
             break;
         }
@@ -64,16 +90,33 @@ pub fn abridge(messages: &mut [Message], tools: &[ToolSpec], limit: u64, nonce: 
         };
         let inner = guard::unfence(output, nonce);
         let total = inner.chars().count();
-        if total <= ABRIDGED_HEAD * 2 || inner.contains("〔节略") {
+        let keep_head = if tier >= 2 {
+            HIGH_PRIORITY_ABRIDGED_HEAD
+        } else {
+            ABRIDGED_HEAD
+        };
+        if total <= keep_head * 2 || inner.contains("〔节略") {
             continue;
         }
-        let head: String = inner.chars().take(ABRIDGED_HEAD).collect();
+        let head: String = inner.chars().take(keep_head).collect();
         let note =
             format!("{head}…\n〔节略：原文 {total} 字，此处只留开头；如需全文请再调用工具〕");
         *output = guard::fence(&note, nonce);
         abridged += 1;
     }
     abridged
+}
+
+fn output_retention_tier(tool_name: &str, inner: &str) -> u8 {
+    if inner.starts_with("tool error:") {
+        return 2;
+    }
+    match tool_name {
+        "read_file" | "read_files" | "list_files" | "vcs_log" | "vcs_blame" => 0,
+        "run_tests" | "staged_diff" | "write_file" | "replace_text" | "delete_file"
+        | "rename_file" | "revert_staged" => 2,
+        _ => 1,
+    }
 }
 
 /// 二阶段可控轮次压缩：经 [`abridge`] 节略旧工具输出后，若估算 token 仍超出 `limit`
@@ -330,7 +373,19 @@ pub(super) fn build_turn_digest(
                     }
                 }
             }
-            "search_code" | "find_symbols" | "find_references" | "symbol_impact"
+            "read_files" => {
+                if let Some(files) = args["files"].as_array() {
+                    for item in files {
+                        if let Some(path) = item["path"].as_str() {
+                            let entry = format!("read_files:{path}");
+                            if !explorations.contains(&entry) {
+                                explorations.push(entry);
+                            }
+                        }
+                    }
+                }
+            }
+            "search_code" | "rank_code" | "find_symbols" | "find_references" | "symbol_impact"
             | "search_records" => {
                 let q = args["query"]
                     .as_str()

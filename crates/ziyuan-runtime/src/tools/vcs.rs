@@ -1,10 +1,14 @@
-//! 只读版本库上下文工具：`vcs_status`、`vcs_diff`、`vcs_log`。
+//! 只读版本库上下文工具：`vcs_status`、`vcs_diff`、`vcs_log`、`vcs_blame`。
 //!
 //! 随 `Capability::ReadFile` 一并授予，不新增玉玺代码、不改变事件簿格式。
 //! 优先检测 Jujutsu（`jj`），否则回退 Git（`git`）；严格只读、禁止任意参数或 shell 注入，
 //! 子进程仅继承无害环境变量（不传 API Key / GitHub Token），并对输出按玉玺范围与禁区
 //! （`.ziyuan`、`.git`、`.jj`、`.env*`）二次过滤，最大返回 32 KiB。
 
+#[cfg(test)]
+mod tests;
+
+use std::fs;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -17,6 +21,7 @@ use crate::agent_loop::{Tool, ToolSpec};
 
 use super::{
     Sandbox, TEST_ENV, is_denied, object_args, optional_bool, optional_i64, optional_string,
+    required_string,
 };
 
 /// 单次 VCS 工具最多返回的字节数（UTF-8 字符边界截断）。
@@ -26,6 +31,9 @@ const VCS_TIMEOUT: Duration = Duration::from_secs(15);
 /// `vcs_log` 默认与最大提交条数。
 const DEFAULT_LOG_LIMIT: usize = 10;
 const MAX_LOG_LIMIT: usize = 30;
+/// `vcs_blame` 默认与最大单次行数。
+const DEFAULT_BLAME_LINES: usize = 80;
+const MAX_BLAME_LINES: usize = 200;
 /// 允许的 revision 标识最大长度。
 const MAX_REV_LEN: usize = 80;
 
@@ -623,143 +631,157 @@ impl Tool for VcsLog {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use ziyuan_core::{Capability, Seal};
+pub(super) struct VcsBlame(pub(super) Arc<Sandbox>);
 
-    fn temp_repo(label: &str) -> std::path::PathBuf {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "ziyuan-vcs-tool-{label}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+impl Tool for VcsBlame {
+    fn is_read_only(&self) -> bool {
+        true
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_AUTHOR_NAME", "Tester")
-            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-            .env("GIT_COMMITTER_NAME", "Tester")
-            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-            .output()
-            .expect("git should run");
-        assert!(
-            out.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&out.stderr)
-        );
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "vcs_blame".into(),
+            description: format!(
+                "只读查看单个授权文件的逐行提交归属（支持 jj file annotate 与 git blame），默认每次最多 {DEFAULT_BLAME_LINES} 行、上限 {MAX_BLAME_LINES} 行；适合追踪某段逻辑由哪次提交引入。严格限制在玉玺查阅范围内，拒绝目录、禁区与非法 rev。"
+            ),
+            input_schema_json: format!(
+                r#"{{"type":"object","properties":{{"path":{{"type":"string","description":"相对项目根目录的单个文件路径（须在玉玺范围内）"}},"start_line":{{"type":"integer","description":"可选：起始行号（从 1 起，默认 1）"}},"end_line":{{"type":"integer","description":"可选：结束行号（含，须不小于 start_line，单次跨度最多 {MAX_BLAME_LINES} 行）"}},"rev":{{"type":"string","description":"可选：指定修订版本（禁止以 - 开头或含冒号）"}}}},"required":["path"],"additionalProperties":false}}"#
+            ),
+        }
     }
 
-    #[test]
-    fn validate_rev_rejects_option_injection_and_colon_path_smuggling() {
-        assert!(validate_rev("HEAD").is_ok());
-        assert!(validate_rev("HEAD~2").is_ok());
-        assert!(validate_rev("main..@").is_ok());
-        assert!(validate_rev("@-").is_ok());
-        assert!(validate_rev("feat/foo_1.2").is_ok());
-
-        assert!(validate_rev("").is_err());
-        assert!(validate_rev("--exec=sh").is_err());
-        assert!(validate_rev("-n1").is_err());
-        assert!(validate_rev("HEAD:.env").is_err());
-        assert!(validate_rev("HEAD;ls").is_err());
-        assert!(validate_rev("HEAD $(id)").is_err());
-    }
-
-    #[test]
-    fn git_vcs_tools_enforce_scope_filter_secrets_and_support_diff_and_log() {
-        let dir = temp_repo("git-scope");
-        git(&dir, &["init", "-q"]);
-        fs::create_dir_all(dir.join("src")).unwrap();
-        fs::create_dir_all(dir.join("secret")).unwrap();
-        fs::write(dir.join("src/a.rs"), "fn a() -> i32 { 1 }\n").unwrap();
-        fs::write(dir.join("secret/b.rs"), "const B: &str = \"hidden\";\n").unwrap();
-        fs::write(dir.join(".env"), "API_KEY=super-secret\n").unwrap();
-        git(&dir, &["add", "src/a.rs", "secret/b.rs", ".env"]);
-        git(&dir, &["commit", "-q", "-m", "initial commit"]);
-
-        // 修改三个文件：授权目录 src、未授权目录 secret、禁区 .env。
-        fs::write(dir.join("src/a.rs"), "fn a() -> i32 { 2 }\n").unwrap();
-        fs::write(dir.join("secret/b.rs"), "const B: &str = \"changed\";\n").unwrap();
-        fs::write(dir.join(".env"), "API_KEY=leaked\n").unwrap();
-
-        let seal = Seal {
-            capabilities: [Capability::ReadFile].into(),
-            scope: vec!["src".into()],
-            mcp: Default::default(),
+    fn execute(&self, args_json: &str) -> Result<String, BoxError> {
+        let args = object_args(args_json, &["path", "start_line", "end_line", "rev"])?;
+        let raw_path = required_string(&args, "path")?;
+        let start_line = match optional_i64(&args, "start_line")? {
+            None => 1usize,
+            Some(n) if n >= 1 => usize::try_from(n).map_err(|_| "start_line 过大")?,
+            Some(_) => return Err("start_line 从 1 起".into()),
         };
-        let sealed = super::super::sealed_tools(&dir, &seal, None).unwrap();
-        let tool = |name: &str| {
-            sealed
-                .tools
-                .iter()
-                .find(|t| t.spec().name == name)
-                .unwrap_or_else(|| panic!("missing tool {name}"))
+        let explicit_end = optional_i64(&args, "end_line")?;
+        let end_line = match explicit_end {
+            None => start_line.saturating_add(DEFAULT_BLAME_LINES - 1),
+            Some(n) if n < 1 => return Err("end_line 从 1 起".into()),
+            Some(n) => {
+                let end = usize::try_from(n).map_err(|_| "end_line 过大")?;
+                if end < start_line {
+                    return Err(
+                        format!("end_line ({end}) 不能小于 start_line ({start_line})").into(),
+                    );
+                }
+                if end - start_line + 1 > MAX_BLAME_LINES {
+                    return Err(format!("单次 vcs_blame 最多查询 {MAX_BLAME_LINES} 行").into());
+                }
+                end
+            }
+        };
+        let rev = match optional_string(&args, "rev")?.as_deref() {
+            Some(r) => Some(validate_rev(r)?.to_owned()),
+            None => None,
         };
 
-        // 1. vcs_status 只显示 src/a.rs，不泄露 secret/b.rs 与 .env。
-        let st = tool("vcs_status").execute("{}").unwrap();
-        assert!(st.contains("[vcs: git]"), "{st}");
-        assert!(st.contains("src/a.rs"), "{st}");
-        assert!(!st.contains("secret/b.rs"), "{st}");
-        assert!(!st.contains(".env"), "{st}");
-
-        // 2. vcs_diff 只包含 src/a.rs 的 diff，绝不含 .env 或 secret/b.rs。
-        let diff = tool("vcs_diff").execute("{}").unwrap();
-        assert!(diff.contains("-fn a() -> i32 { 1 }"), "{diff}");
-        assert!(diff.contains("+fn a() -> i32 { 2 }"), "{diff}");
-        assert!(!diff.contains("super-secret"), "{diff}");
-        assert!(!diff.contains("leaked"), "{diff}");
-        assert!(!diff.contains("secret/b.rs"), "{diff}");
-
-        // 3. stat_only 模式与 rev 注入拦截。
-        let stat = tool("vcs_diff").execute(r#"{"stat_only": true}"#).unwrap();
-        assert!(stat.contains("src/a.rs"), "{stat}");
-        assert!(
-            tool("vcs_diff")
-                .execute(r#"{"rev": "--output=/tmp/x"}"#)
-                .is_err()
-        );
-        assert!(tool("vcs_diff").execute(r#"{"rev": "HEAD:.env"}"#).is_err());
-        assert!(tool("vcs_diff").execute(r#"{"path": ".env"}"#).is_err());
-        assert!(tool("vcs_diff").execute(r#"{"path": "secret"}"#).is_err());
-
-        // 4. vcs_log 能读到提交历史并校验 limit 边界。
-        let log = tool("vcs_log").execute(r#"{"limit": 5}"#).unwrap();
-        assert!(log.contains("initial commit"), "{log}");
-        assert!(tool("vcs_log").execute(r#"{"limit": 0}"#).is_err());
-        assert!(tool("vcs_log").execute(r#"{"limit": 31}"#).is_err());
-
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn vcs_tools_fail_cleanly_outside_any_repo() {
-        let dir = temp_repo("no-repo");
-        fs::write(dir.join("a.txt"), "hello\n").unwrap();
-        let seal = Seal {
-            capabilities: [Capability::ReadFile].into(),
-            scope: vec![".".into()],
-            mcp: Default::default(),
+        let rel = self.0.resolve_vcs_path(&raw_path)?;
+        if !path_allowed(&self.0, &rel) {
+            return Err(format!("拒绝访问玉玺查阅范围之外的路径: {raw_path}").into());
+        }
+        let disk_lines = if rev.is_none() {
+            let resolved = self.0.resolve(&raw_path)?;
+            if resolved.is_dir() {
+                return Err(format!("{raw_path} 是目录，vcs_blame 仅支持单个文件").into());
+            }
+            let text = fs::read_to_string(&resolved)
+                .map_err(|_| "不是 UTF-8 文本文件，无法执行 vcs_blame")?;
+            let count = text.lines().count();
+            if count == 0 {
+                return Ok(format!("[vcs: blame] {rel} 为空文件，无可归属行。"));
+            }
+            if start_line > count {
+                return Err(format!("行号超出范围：{rel} 共 {count} 行").into());
+            }
+            Some(count)
+        } else {
+            None
         };
-        let sealed = super::super::sealed_tools(&dir, &seal, None).unwrap();
-        let st = sealed
-            .tools
-            .iter()
-            .find(|t| t.spec().name == "vcs_status")
-            .unwrap();
-        let err = st.execute("{}").unwrap_err().to_string();
-        assert!(err.contains("未检测到 jj 或 git"), "{err}");
-        let _ = fs::remove_dir_all(dir);
+
+        let kind = detect_vcs(&self.0.root)?;
+        let (ok, stdout, stderr) = match kind {
+            VcsKind::Jj => {
+                let mut argv = vec![
+                    "--no-pager".into(),
+                    "--color=never".into(),
+                    "file".into(),
+                    "annotate".into(),
+                ];
+                if let Some(r) = &rev {
+                    argv.push("-r".into());
+                    argv.push(r.clone());
+                }
+                argv.push(rel.clone());
+                run_readonly("jj", &argv, &self.0.root)?
+            }
+            VcsKind::Git => {
+                let mut argv = vec![
+                    "-c".into(),
+                    "color.ui=never".into(),
+                    "blame".into(),
+                    "--date=short".into(),
+                ];
+                let clamped_end = disk_lines.map_or(end_line, |n| end_line.min(n));
+                if disk_lines.is_some() || explicit_end.is_some() {
+                    argv.push("-L".into());
+                    argv.push(format!("{start_line},{clamped_end}"));
+                }
+                if let Some(r) = &rev {
+                    argv.push(r.clone());
+                }
+                argv.push("--".into());
+                argv.push(rel.clone());
+                run_readonly("git", &argv, &self.0.root)?
+            }
+        };
+        if !ok {
+            return Err(format!("{} blame 失败：{}", kind.label(), stderr.trim()).into());
+        }
+
+        let all_lines: Vec<&str> = stdout.lines().collect();
+        let body = match kind {
+            VcsKind::Jj => {
+                if all_lines.is_empty() {
+                    "无可归属行。".to_owned()
+                } else if start_line > all_lines.len() {
+                    return Err(format!("行号超出范围：{rel} 共 {} 行", all_lines.len()).into());
+                } else {
+                    let to = end_line.min(all_lines.len());
+                    let slice = &all_lines[(start_line - 1)..to];
+                    let header = format!(
+                        "〔{rel} 第 {start_line}–{to} 行，共 {} 行〕\n",
+                        all_lines.len()
+                    );
+                    format!("{header}{}", slice.join("\n"))
+                }
+            }
+            VcsKind::Git => {
+                if disk_lines.is_some() || explicit_end.is_some() {
+                    if all_lines.is_empty() {
+                        "无可归属行。".to_owned()
+                    } else {
+                        all_lines.join("\n")
+                    }
+                } else if all_lines.is_empty() {
+                    "无可归属行。".to_owned()
+                } else if start_line > all_lines.len() {
+                    return Err(format!("行号超出范围：{rel} 共 {} 行", all_lines.len()).into());
+                } else {
+                    let to = end_line.min(all_lines.len());
+                    all_lines[(start_line - 1)..to].join("\n")
+                }
+            }
+        };
+        let out = format!("[vcs: {}] {rel}\n{body}", kind.label());
+        Ok(clip_utf8(
+            &out,
+            MAX_VCS_BYTES,
+            "可缩小 start_line / end_line 范围",
+        ))
     }
 }

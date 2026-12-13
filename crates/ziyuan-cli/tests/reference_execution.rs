@@ -318,7 +318,7 @@ fn assert_writer_tools(request: &Value) {
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
     names.sort_unstable();
-    // Runtime's ReadFile capability also grants list_files, file_outline and readonly vcs_* tools, and
+    // Runtime's ReadFile capability also grants read_files, list_files, file_outline and readonly vcs_* tools, and
     // WriteFile also grants replace_text, delete_file, rename_file, staged_diff and revert_staged.
     // The finalized fixture supplies records, so search_records already exists. Require the identical,
     // exact set for selected and no-reference controls.
@@ -329,11 +329,13 @@ fn assert_writer_tools(request: &Value) {
             "file_outline",
             "list_files",
             "read_file",
+            "read_files",
             "rename_file",
             "replace_text",
             "revert_staged",
             "search_records",
             "staged_diff",
+            "vcs_blame",
             "vcs_diff",
             "vcs_log",
             "vcs_status",

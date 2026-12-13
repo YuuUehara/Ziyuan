@@ -18,12 +18,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ziyuan_core::{CHANGELOG, Capability, FileChange, Record, Seal, search_records};
 
+mod batch_read;
 mod code_nav;
 mod edit;
 mod exec;
 mod failures;
 mod glob;
 mod index;
+mod ranked;
 mod read;
 mod replace;
 mod staged;
@@ -31,11 +33,13 @@ mod symbols;
 pub mod temp_cleanup;
 mod vcs;
 
+use batch_read::ReadFiles;
 use code_nav::{FileOutline, FindReferences, FindSymbols, SymbolImpact};
 use edit::{DeleteFile, RenameFile, ReplaceText, WriteFile};
 use exec::RunTests;
 #[cfg(windows)]
 pub(crate) use exec::copy_project_tree;
+use ranked::RankCode;
 use read::{ListFiles, ReadFile, SearchCode};
 use staged::{RevertStaged, StagedDiff};
 
@@ -190,21 +194,24 @@ pub fn sealed_tools_with_presets(
     let mut tools: Vec<Box<dyn Tool>> = Vec::new();
     for capability in &seal.capabilities {
         match capability {
-            // 能读文件就能看目录与符号大纲：`list_files`、`file_outline` 随 `read_file` 授予，不另设权限，玉玺编码不变。
+            // 能读文件就能批量读、看目录、符号大纲与只读版本库上下文：`read_files`、`list_files`、`file_outline`、`vcs_*` 随 `read_file` 授予，不另设权限，玉玺编码不变。
             Capability::ReadFile => {
                 tools.push(Box::new(ReadFile(sandbox.clone())));
+                tools.push(Box::new(ReadFiles(sandbox.clone())));
                 tools.push(Box::new(ListFiles(sandbox.clone())));
                 tools.push(Box::new(FileOutline(sandbox.clone())));
                 tools.push(Box::new(vcs::VcsStatus(sandbox.clone())));
                 tools.push(Box::new(vcs::VcsDiff(sandbox.clone())));
                 tools.push(Box::new(vcs::VcsLog(sandbox.clone())));
+                tools.push(Box::new(vcs::VcsBlame(sandbox.clone())));
             }
-            // `find_symbols`、`find_references`、`symbol_impact` 随 `search_code` 授予，不另设权限，玉玺编码不变。
+            // `find_symbols`、`find_references`、`symbol_impact`、`rank_code` 随 `search_code` 授予，不另设权限，玉玺编码不变。
             Capability::SearchCode => {
                 tools.push(Box::new(SearchCode(sandbox.clone())));
                 tools.push(Box::new(FindSymbols(sandbox.clone())));
                 tools.push(Box::new(FindReferences(sandbox.clone())));
                 tools.push(Box::new(SymbolImpact(sandbox.clone())));
+                tools.push(Box::new(RankCode(sandbox.clone())));
             }
             // `replace_text`、`delete_file`、`rename_file`、`staged_diff`、`revert_staged` 随 `write_file` 授予，不另设权限，玉玺编码不变。
             Capability::WriteFile => {

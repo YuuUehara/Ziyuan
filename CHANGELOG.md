@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.50.0 — 2026-12-13
+
+- **工部编程 Agent 混合代码检索、批量只读上下文、多语种符号扩展与优先级感知上下文裁剪（零新增事件与玉玺代码）**：
+  - **离线混合代码检索工具 `rank_code`（随 `Capability::SearchCode` 授予，[ranked.rs](crates/ziyuan-runtime/src/tools/ranked.rs)）**：零外部依赖、零网络调用，在玉玺范围、禁区（`.ziyuan`/`.git`/`.jj`/`.env*`）与暂存视图约束下，结合 `.ziyuan/index/symbols-v1.json` 增量符号表、路径词、轻量词干与 BM25 词法相关性进行排序定位（可执行代码实现优先于同名说明文档，长复合标识符按概念词项防单段噪声误报，默认尊重根 `.gitignore` 且支持 `respect_gitignore: false` 显式关闭）；新增离线对比评测示例 [code_search_r1.rs](crates/ziyuan-runtime/examples/code_search_r1.rs)（同基准 `fixtures/code-search-v1.json` 下 `macro_recall_at_5` 由 R0 的 `0.818` 升至 `0.909`，`natural_english` 首命中 `src/auth.rs:1` 且 `gitignored_file` 零误报）。
+  - **批量只读文件工具 `read_files` 与只读归属工具 `vcs_blame`（随 `Capability::ReadFile` 授予）**：新增 [batch_read.rs](crates/ziyuan-runtime/src/tools/batch_read.rs)，支持单轮合并读取最多 12 个文件或行窗口（共享 64 KiB 总预算、支持顶层或单项 `line_numbers`、暂存优先，先对全部路径执行玉玺与禁区预检、任一越界整批失败关闭）；[vcs.rs](crates/ziyuan-runtime/src/tools/vcs.rs) 新增 `vcs_blame`（支持 `jj file annotate` 与 `git -c color.ui=never blame`，严格限制单文件与 200 行单次跨度上限、校验 `rev` 严防注入，并将单测拆入 [vcs/tests.rs](crates/ziyuan-runtime/src/tools/vcs/tests.rs)）。
+  - **SQL / YAML / Shell / CSS 轻量符号大纲扩展**：新增 [symbols/scripts_style.rs](crates/ziyuan-runtime/src/tools/symbols/scripts_style.rs)，将 `file_outline` / `find_symbols` / `find_references` / `symbol_impact` 的零外部依赖词法提取扩展至 `.sql`（表／视图／函数／过程／触发器／索引）、`.yml`/`.yaml`（顶层与二级映射节，跳过块标量与注释）、`.sh`/`.bash`/`.zsh`/`.ps1`（函数与导出变量）以及 `.css`/`.scss`（`@media`/`@keyframes`/`@layer`、`@mixin`/`@function`、自定义属性 `--*` 与顶层选择器），全部复用既有符号类别以保持 `.ziyuan/index/symbols-v1.json` 100% 兼容。
+  - **优先级感知的旧工具输出节略（[compaction.rs](crates/ziyuan-runtime/src/agent_loop/compaction.rs)）**：`abridge` 升级为三档优先级压缩——当上下文接近上限时，优先压缩可随时重读的大段只读输出（`read_file`/`read_files`/`list_files`/`vcs_log`/`vcs_blame`），其次压缩检索与结构输出，最后才触碰高价值验功与暂存／错误现场（`run_tests`/`staged_diff`/写工具/`tool error:`，迫不得已压缩时保留前 600 字）；`summarize_tool_args` 与二阶段压缩摘要同步覆盖 `read_files` 与 `rank_code`。
+- 登记次版本 `1.50.0`（序号 89，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [README](README.md)、[使用指南](docs/guide.md)、[体系结构](docs/architecture.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.50.0 验收记录](docs/acceptance/1.50.0.md)。
+
 ## 1.49.1 — 2026-12-04
 
 - **Windows 原生号舍 AppContainer 配置与临时目录清理瞬态共享冲突退避重试（零新增事件与玉玺代码）**：

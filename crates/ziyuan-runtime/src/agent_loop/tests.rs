@@ -1244,3 +1244,71 @@ fn turn_digest_tracks_revert_staged_and_staged_diff() {
     assert!(digest.contains("- src/b.rs: write_file 已暂存"), "{digest}");
     assert!(digest.contains("staged_diff:src/a.rs"), "{digest}");
 }
+
+#[test]
+fn priority_abridge_trims_bulk_reads_before_test_failures_and_diffs() {
+    let big_test = format!("测试 `cargo test`：未通过\n{}", "ERR_DETAIL ".repeat(140));
+    let big_read = "READ_BODY ".repeat(220);
+    let mut messages = vec![
+        Message::User("修复失败测试".into()),
+        // 更早的高价值输出：run_tests 失败诊断。
+        Message::ToolCall {
+            id: "c1".into(),
+            name: "run_tests".into(),
+            args_json: "{}".into(),
+        },
+        Message::ToolOutput {
+            call_id: "c1".into(),
+            output: guard::fence(&big_test, "n"),
+        },
+        // 较新的低优先级大段只读输出：read_file。
+        Message::ToolCall {
+            id: "c2".into(),
+            name: "read_file".into(),
+            args_json: r#"{"path":"src/big.rs"}"#.into(),
+        },
+        Message::ToolOutput {
+            call_id: "c2".into(),
+            output: guard::fence(&big_read, "n"),
+        },
+    ];
+    // 追加 4 份近期工具输出，使 c1 与 c2 都落入旧输出窗口。
+    for idx in 3..=6 {
+        let id = format!("c{idx}");
+        messages.push(Message::ToolCall {
+            id: id.clone(),
+            name: "read_file".into(),
+            args_json: format!(r#"{{"path":"src/r{idx}.rs"}}"#),
+        });
+        messages.push(Message::ToolOutput {
+            call_id: id,
+            output: guard::fence("short", "n"),
+        });
+    }
+    // 设定阈值刚好在压完 c2（read_file）后即满足，验证 c1（run_tests）被完整保留。
+    let full_tokens = estimate_tokens(&messages, &[]);
+    let limit = full_tokens.saturating_sub(250);
+    let count = abridge(&mut messages, &[], limit, "n");
+    assert_eq!(count, 1);
+
+    let Message::ToolOutput {
+        output: test_out, ..
+    } = &messages[2]
+    else {
+        panic!("expected test output");
+    };
+    let Message::ToolOutput {
+        output: read_out, ..
+    } = &messages[4]
+    else {
+        panic!("expected read output");
+    };
+    assert!(
+        !test_out.contains("〔节略"),
+        "高价值 run_tests 输出不应先于 read_file 被节略：{test_out}"
+    );
+    assert!(
+        read_out.contains("〔节略"),
+        "大段 read_file 应优先被节略：{read_out}"
+    );
+}

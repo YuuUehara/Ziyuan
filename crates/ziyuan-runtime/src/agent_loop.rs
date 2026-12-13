@@ -614,6 +614,19 @@ pub(crate) fn summarize_tool_args(tool: &str, args_json: &str) -> String {
                 _ => path.to_owned(),
             }
         }
+    } else if tool == "read_files"
+        && let Some(files) = map.get("files").and_then(Value::as_array)
+    {
+        let first = files
+            .first()
+            .and_then(|v| v.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("?");
+        if files.len() <= 1 {
+            first.to_owned()
+        } else {
+            format!("{first} 等 {} 个文件", files.len())
+        }
     } else if tool == "staged_diff" {
         if map.get("stat_only") == Some(&Value::Bool(true)) {
             "全部暂存（仅统计）".to_owned()
