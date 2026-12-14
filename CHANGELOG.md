@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.56.0 — 2026-12-14
+
+- **主文档总账校准、TUI「紫禁城」全快捷键速查弹窗（`?`）与 Web 前端剩余大模块收尾（零新增事件与玉玺代码）**：
+  - **主文档与实机能力全面对齐**：修订 [README.md](README.md) 中已过时的 Windows 号舍表述（同步 `1.34`/`1.38` W3 断网 stdio 外藩、命名管道门吏 `ZIYUAN_SANDBOX_ALLOW`、只读 `ZIYUAN_SANDBOX_TOOLCHAIN` 快照与快照内受控 `haoshe.write`）；同步 [使用指南](docs/guide.md) 补齐 `read_symbol`、`run_tests(filter)`、同暂存纪元只读去重防空转、`ZIYUAN_LLM_PROMPT_CACHE=openai`（仅官方 `api.openai.com` 自动注入非机密哈希 `prompt_cache_key`）、Gemini `thoughtsTokenCount`/`cacheTokensDetails` 与 TUI `?` / `b` 键速查；同步 [翰林院译书指南](docs/novel-translation.md) 补齐 `cjk_spacing_anomaly`、`unregistered_term_variant`、Web 词级对照 Diff 与 TUI `b` 键受控批量推演弹窗。
+  - **TUI「紫禁城」全局 `?` 快捷键速查弹窗（[app.rs](crates/ziyuan-tui/src/app.rs) + [modals.rs](crates/ziyuan-tui/src/render/modals.rs)）**：在四个页签任意处按 `?` 呼出可滚动快捷键速查弹窗（`↑↓`/`j`/`k`/`PgUp`/`PgDn`/`Home` 滚动，`?`/`Esc`/`q` 关闭），按当前所在页签将专属按键置顶展示并完整收录全局、诏令、百官、起居注与人工译稿键位；四个页签底栏同步加入 `? 帮助` 入口并补齐单元测试。
+  - **Web 前端剩余大模块无损拆分**：从 [text-controller.mjs](crates/ziyuan-web/src/text-controller.mjs)（972 → 776 行）抽离懒加载子模块工厂 [text-modules.mjs](crates/ziyuan-web/src/text-modules.mjs)，从 [materials-editor.mjs](crates/ziyuan-web/src/materials-editor.mjs)（804 → 553 行）抽离纯 DOM 表单控件构建器 [materials-editor-fields.mjs](crates/ziyuan-web/src/materials-editor-fields.mjs)，全仓全部前端 `.mjs` 单文件均控制在 780 行以内且严守纯 DOM 防 XSS；配齐 [text-modules.test.mjs](crates/ziyuan-web/src/text-modules.test.mjs) 与 [materials-editor-fields.test.mjs](crates/ziyuan-web/src/materials-editor-fields.test.mjs)（`node --test` 增至 **207** 条）。
+- 登记次版本 `1.56.0`（序号 95，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.56.0 验收记录](docs/acceptance/1.56.0.md)。
+
 ## 1.55.0 — 2026-12-14
 
 - **全工作区剩余超千行后端业务文件清零与六大巨型单测模块无损拆分（纯内部工程重构，零新增事件与玉玺代码，零公共 API 与运行时行为变动）**：

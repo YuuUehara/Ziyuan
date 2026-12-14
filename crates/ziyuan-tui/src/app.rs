@@ -115,6 +115,10 @@ pub(crate) enum Modal {
         limit: usize,
         preview: ziyuan_app::translation::BatchPreview,
     },
+    /// 全快捷键速查弹窗（任意页签按 `?` 打开，支持上下滚动）。
+    Help {
+        scroll: u16,
+    },
 }
 
 #[derive(Clone)]

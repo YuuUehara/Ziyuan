@@ -15,6 +15,18 @@ use crate::app::{
 impl App {
     pub(crate) fn modal_key(&mut self, key: KeyEvent) {
         match self.modal {
+            Some(Modal::Help { ref mut scroll }) => {
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('?' | 'q') => self.modal = None,
+                    KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(1),
+                    KeyCode::PageUp => *scroll = scroll.saturating_sub(8),
+                    KeyCode::PageDown => *scroll = scroll.saturating_add(8),
+                    KeyCode::Home | KeyCode::Char('g') => *scroll = 0,
+                    _ => {}
+                }
+                return;
+            }
             Some(Modal::Notice(_)) => {
                 self.modal = None;
                 return;
@@ -220,7 +232,8 @@ impl App {
             | Modal::Notice(_)
             | Modal::Revert(_)
             | Modal::Doctor(_)
-            | Modal::BatchEnqueue { .. } => {}
+            | Modal::BatchEnqueue { .. }
+            | Modal::Help { .. } => {}
         }
         if key.code == KeyCode::Enter && matches!(self.modal, Some(Modal::Input { .. })) {
             self.submit_input();

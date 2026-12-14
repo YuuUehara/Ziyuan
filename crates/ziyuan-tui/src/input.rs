@@ -201,6 +201,7 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
             KeyCode::Tab | KeyCode::Right => self.switch_tab(1),
             KeyCode::BackTab | KeyCode::Left => self.switch_tab(TABS.len() - 1),
             KeyCode::Char(c @ '1'..='4') => {

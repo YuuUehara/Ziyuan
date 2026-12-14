@@ -278,6 +278,7 @@ fn text_frontend_contract() {
         assert!(crate::INDEX_HTML.contains(expected), "missing {expected}");
     }
     let text_ctrl_mod = include_str!("../text-controller.mjs");
+    let text_modules_mod = include_str!("../text-modules.mjs");
     for expected in [
         "data-text-action",
         "data-goto-task",
@@ -286,17 +287,27 @@ fn text_frontend_contract() {
         "textDrafts",
         "sessionStorage",
         "textDraftKey",
-        "importMod(\"/assets/text-render.mjs\")",
-        "importMod(\"/assets/text-bridges.mjs\")",
-        "importMod(\"/assets/materials-panel.mjs\")",
-        "importMod(\"/assets/memory-references.mjs\")",
+        "./text-modules.mjs",
     ] {
         assert!(
             text_ctrl_mod.contains(expected),
             "missing in text-controller.mjs: {expected}"
         );
     }
+    for expected in [
+        "importMod(\"/assets/text-render.mjs\")",
+        "importMod(\"/assets/text-bridges.mjs\")",
+        "importMod(\"/assets/materials-panel.mjs\")",
+        "importMod(\"/assets/memory-references.mjs\")",
+    ] {
+        assert!(
+            text_modules_mod.contains(expected),
+            "missing in text-modules.mjs: {expected}"
+        );
+    }
     assert!(!text_ctrl_mod.contains("innerHTML"));
+    assert!(!text_modules_mod.contains("innerHTML"));
+    assert!(!include_str!("../materials-editor-fields.mjs").contains("innerHTML"));
     let text_versions_mod = include_str!("../text-versions.mjs");
     assert!(text_versions_mod.contains("computeWordDiff"));
     assert!(!text_versions_mod.contains("innerHTML"));

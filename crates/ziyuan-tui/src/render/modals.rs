@@ -504,6 +504,133 @@ impl App {
                 frame.render_widget(Clear, popup);
                 frame.render_widget(paragraph, popup);
             }
+            Modal::Help { scroll } => {
+                let current_tab = crate::app::TABS
+                    .iter()
+                    .find(|(t, _)| *t == self.tab)
+                    .map(|(_, label)| *label)
+                    .unwrap_or("诏令");
+                let mut lines: Vec<Line<'static>> = Vec::new();
+                let mut push_section = |title: &str, items: &[(&str, &str)]| {
+                    if !lines.is_empty() {
+                        lines.push(Line::default());
+                    }
+                    lines.push(Line::from(Span::styled(
+                        format!("【{title}】"),
+                        Style::new().fg(GOLD).bold(),
+                    )));
+                    for &(k, desc) in items {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("  {k:<12}"), Style::new().fg(Color::Cyan).bold()),
+                            Span::raw(desc.to_owned()),
+                        ]));
+                    }
+                };
+                let global: &[(&str, &str)] = &[
+                    ("1-4 / Tab", "切换「诏令 / 百官 / 起居注 / 人工译稿」页签"),
+                    ("↑↓ / j k", "移动选中项；PgUp/PgDn 滚动右侧详情"),
+                    ("M", "打开严格只读「脉案自检」环境与配置诊断（r 刷新）"),
+                    ("B / K / H", "译书项目概览 / 吏部考成簿 / 户部度支奏销"),
+                    ("R / g / D", "查翰林院实录 / 改制 / 西苑修道与回朝"),
+                    ("? / q", "打开或关闭本快捷键速查 / 退出紫禁城"),
+                ];
+                let edicts: &[(&str, &str)] = &[
+                    (
+                        "n / T / /",
+                        "下诏 / 模板下诏 / 诏令列表关键词筛选（Esc 清除）",
+                    ),
+                    ("r / s / c", "执行待办队列 / 停止在途执行 / 撤销未结诏令"),
+                    (
+                        "P / V / Q / C",
+                        "依条陈授写权 / 打回再改 / 只读续问 / 一键续办中断",
+                    ),
+                    (
+                        "w / W / u / Z",
+                        "准奏落盘 / 逐段准奏 / 驳回改动 / 安全回滚已落盘改动",
+                    ),
+                    (
+                        "z / m",
+                        "切换 diff 预览模式（内置/delta/并排） / 准奏并提交",
+                    ),
+                    ("a / d / i", "采纳回奏 / 驳回回奏 / 请都察院复核"),
+                    ("t / e / b", "内阁票拟 / 御笔改票 / 朱笔批红"),
+                    (
+                        "f / F / A / E",
+                        "分办 / jj 并行写分办 / 运行中追加子诏 / 改前置依赖",
+                    ),
+                    ("v / x / X / U", "廷议 / 刑部复勘密报 / 平反误报 / 加急插队"),
+                ];
+                let officials: &[(&str, &str)] = &[
+                    ("n / p / d / x", "招募官员 / 任命官职 / 罢免留籍 / 革职削籍"),
+                    ("e / m", "礼部应试定级 / 易名改字号"),
+                    ("N / L / c / P", "廷推 / 枚卜 / 廷杖 / 宽宥复职"),
+                ];
+                let human: &[(&str, &str)] = &[
+                    ("[ ] / , .", "切换译书项目 / 切换章块"),
+                    ("Enter / s", "编辑当前段译文 / 保存人工草稿"),
+                    (
+                        "u / a / f / p",
+                        "送审 / 准奏 / 御览定稿（均须 y 确认） / 核对状态",
+                    ),
+                    ("g", "当前段只读原文术语速查"),
+                    ("Q", "整书确定性 QA 问题跳转列表（Enter 直跳对应块段）"),
+                    (
+                        "b",
+                        "受控批量推演预览与指纹确认入队（Tab 切类型、-/+ 调上限）",
+                    ),
+                    ("r", "从磁盘重新加载当前块"),
+                ];
+                let history: &[(&str, &str)] = &[
+                    ("↑↓ / j k", "逐条浏览起居注事件簿"),
+                    ("PgUp / PgDn", "翻页查看较早或较新事件"),
+                ];
+
+                // 将当前所在页签的快捷键置顶，方便随时按 `?` 直查。
+                match self.tab {
+                    crate::app::Tab::Edicts => {
+                        push_section("当前页签 · 1 诏令", edicts);
+                        push_section("全局通用", global);
+                        push_section("4 人工译稿", human);
+                        push_section("2 百官", officials);
+                        push_section("3 起居注", history);
+                    }
+                    crate::app::Tab::Officials => {
+                        push_section("当前页签 · 2 百官", officials);
+                        push_section("全局通用", global);
+                        push_section("1 诏令", edicts);
+                        push_section("4 人工译稿", human);
+                        push_section("3 起居注", history);
+                    }
+                    crate::app::Tab::History => {
+                        push_section("当前页签 · 3 起居注", history);
+                        push_section("全局通用", global);
+                        push_section("1 诏令", edicts);
+                        push_section("2 百官", officials);
+                        push_section("4 人工译稿", human);
+                    }
+                    crate::app::Tab::Human => {
+                        push_section("当前页签 · 4 人工译稿", human);
+                        push_section("全局通用", global);
+                        push_section("1 诏令", edicts);
+                        push_section("2 百官", officials);
+                        push_section("3 起居注", history);
+                    }
+                }
+                lines.push(Line::default());
+                lines.push(Line::from("↑↓ / j k / PgUp / PgDn 滚动 · ? / Esc 关闭").dim());
+
+                let width = 84u16.min(area.width);
+                let height = 24u16.min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                let paragraph = Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .scroll((*scroll, 0))
+                    .block(modal_block(format!(
+                        "紫禁城 · 快捷键速查（当前：{current_tab}）"
+                    )));
+                frame.render_widget(paragraph, popup);
+            }
         }
     }
 }

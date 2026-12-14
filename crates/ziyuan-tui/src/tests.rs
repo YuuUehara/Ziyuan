@@ -1778,3 +1778,38 @@ fn human_tab_batch_enqueue_preview_toggle_limit_and_confirm() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn help_modal_opens_on_any_tab_scrolls_and_closes() {
+    let (mut app, _rx, root) = temp_app("help-modal");
+
+    // 1 诏令页按 ? 打开快捷键速查，置顶展示「1 诏令」分组。
+    press(&mut app, "?");
+    assert!(matches!(app.modal, Some(Modal::Help { scroll: 0 })));
+    let scr = screen_at(&app, 120, 32);
+    assert!(scr.contains("快捷键速查"), "{scr}");
+    assert!(scr.contains("当前页签"), "{scr}");
+    assert!(scr.contains("1 诏令"), "{scr}");
+
+    // 支持 j/k/PgDn 滚动，? 或 Esc 关闭。
+    press(&mut app, "jj");
+    assert!(matches!(app.modal, Some(Modal::Help { scroll: 2 })));
+    press(&mut app, "k");
+    assert!(matches!(app.modal, Some(Modal::Help { scroll: 1 })));
+    press(&mut app, "?");
+    assert!(app.modal.is_none());
+
+    // 切到 4 人工译稿页同样可用 ?，且置顶展示「4 人工译稿」分组。
+    press(&mut app, "4?");
+    assert!(matches!(app.modal, Some(Modal::Help { scroll: 0 })));
+    let human_scr = screen_at(&app, 120, 32);
+    assert!(human_scr.contains("4 人工译稿"), "{human_scr}");
+    assert!(human_scr.contains("受控批量推演"), "{human_scr}");
+    app.handle(Message::Input(Event::Key(KeyEvent::new(
+        KeyCode::Esc,
+        ratatui::crossterm::event::KeyModifiers::NONE,
+    ))));
+    assert!(app.modal.is_none());
+
+    let _ = std::fs::remove_dir_all(root);
+}

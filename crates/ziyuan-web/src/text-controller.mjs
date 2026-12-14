@@ -1,5 +1,6 @@
 // Hanlin Translation Workbench state & lifecycle controller (翰林院译书工作台状态编排与面板桥接).
 // Shared between `/assets/text-controller.mjs` and `node --test`.
+import { createTextModules } from "./text-modules.mjs";
 
 export function mountTextController({
   doc = globalThis.document,
@@ -40,19 +41,79 @@ export function mountTextController({
   let humanEditorAttempt = 0;
 
   let verificationView = null;
-  let textBridgesCtrl = null;
-  let textBridgesPromise = null;
-  let materialsPanelCtrl = null;
-  let materialsPanelPromise = null;
-  let textImportExportCtrl = null;
-  let textImportExportPromise = null;
-  let textRenderMod = null;
-  let textRenderPromise = null;
-  let newProjectDialogBound = false;
-  let notesCtrl = null;
-  let notesPromise = null;
-  let memoryRefCtrl = null;
-  let memoryRefPromise = null;
+  const {
+    ensureMaterialsPanel,
+    ensureMaterialsLoaded,
+    renderMaterialsAssociations,
+    renderN2bHints,
+    readMaterialsAssociations,
+    materialAdvice,
+    ensureTextBridges,
+    resetProjectQa,
+    runProjectQaReport,
+    resetProjectUsage,
+    runProjectUsageReport,
+    loadVerification,
+    renderVerification,
+    loadTextVersions,
+    ensureTextImportExport,
+    renderExport,
+    renderImport,
+    ensureTextRenderModule,
+    ensureNotesPanel,
+    loadNotes,
+    onNoteAction,
+    ensureMemoryReferences,
+    invalidateReferences,
+    syncReferenceFacts,
+    loadTaskReferences,
+    loadMemoryStatus,
+    getBridges,
+    getRenderMod,
+    getMemoryRef,
+  } = createTextModules({
+    doc,
+    win,
+    $,
+    api,
+    toast,
+    storage,
+    isAuthed,
+    isViewer,
+    getHall,
+    getSelectedTask,
+    gotoTask,
+    confirmAction,
+    importMod,
+    getProjectId: () => textProjectId,
+    getProject: () => textProject,
+    getBlockId: () => textBlockId,
+    getBlock: () => textBlock,
+    getPickedParagraph: () => textPicked,
+    formatLocation: (id, local) => textLocation(id, local),
+    decodeImportedText,
+    selectWorkspaceTab,
+    selectTextBlock,
+    navigateToParagraph,
+    loadText,
+    loadTextProject,
+    onCreatedProject: async (created) => {
+      textProjectId = created.id;
+      textBlockId = null;
+      textProject = null;
+      textBlock = null;
+      win.history.replaceState(null, "", textHash());
+      await loadText();
+    },
+    onRenderNeoView: () => onRenderNeoView?.(),
+    onInlineGlossaryUpdated: (project) => {
+      if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
+    },
+    onVerificationViewChange: (v) => {
+      verificationView = v;
+    },
+    onBridgesMounted: () => updateHumanModeBar(),
+  });
 
   const textDrafts = (() => {
     try {
@@ -139,7 +200,7 @@ export function mountTextController({
   }
 
   function humanEditorEnabled() {
-    if (textBridgesCtrl) return textBridgesCtrl.humanEditorEnabled();
+    if (getBridges()) return getBridges().humanEditorEnabled();
     try {
       return storage?.getItem("ziyuan-human-editor-enabled") !== "0";
     } catch {
@@ -147,14 +208,15 @@ export function mountTextController({
     }
   }
   function updateHumanModeBar() {
-    textBridgesCtrl?.updateHumanModeBar({
+    getBridges()?.updateHumanModeBar({
       hasDirty: !!humanEditor?.hasDirty?.(),
       project: textProject,
     });
   }
   function setHumanEditorEnabled(on, persist = true) {
-    if (textBridgesCtrl) {
-      textBridgesCtrl.setHumanEditorEnabled(on, persist, {
+    const bridges = getBridges();
+    if (bridges) {
+      bridges.setHumanEditorEnabled(on, persist, {
         hasDirty: !!humanEditor?.hasDirty?.(),
         project: textProject,
       });
@@ -211,8 +273,9 @@ export function mountTextController({
   function renderHumanEditor() {
     updateHumanModeBar();
     const b = textBlock;
-    const glossaryEntries = textBridgesCtrl
-      ? textBridgesCtrl.getInlineGlossaryForProject(textProjectId)
+    const bridges = getBridges();
+    const glossaryEntries = bridges
+      ? bridges.getInlineGlossaryForProject(textProjectId)
       : (textProjectId &&
           ensureTextBridges().then((c) => c?.getInlineGlossaryForProject(textProjectId)),
         []);
@@ -264,268 +327,6 @@ export function mountTextController({
     }
   }
 
-  function ensureMaterialsPanel() {
-    if (materialsPanelCtrl) return Promise.resolve(materialsPanelCtrl);
-    if (!materialsPanelPromise) {
-      materialsPanelPromise = importMod("/assets/materials-panel.mjs")
-        .then(({ mountMaterialsPanel }) => {
-          materialsPanelCtrl = mountMaterialsPanel({
-            doc,
-            win,
-            getById: $,
-            api,
-            isAuthed,
-            isViewer,
-            getProjectId: () => textProjectId,
-            getProject: () => textProject,
-            getBlockId: () => textBlockId,
-            getBlock: () => textBlock,
-            getPickedParagraph: () => textPicked,
-            formatLocation: (id, local) => textLocation(id, local),
-            decodeImportedText,
-            onNavigate: (anchor) => navigateToParagraph(anchor),
-            onInlineGlossary: (project, material) =>
-              ensureTextBridges().then((c) =>
-                c?.refreshInlineGlossaryFromMaterial(project, material),
-              ),
-            onReloadProject: () => loadTextProject(),
-          });
-          return materialsPanelCtrl;
-        })
-        .catch((err) => {
-          materialsPanelPromise = null;
-          console.error(err);
-          return null;
-        });
-    }
-    return materialsPanelPromise;
-  }
-  function ensureMaterialsLoaded() {
-    if (materialsPanelCtrl) materialsPanelCtrl.ensureMaterialsLoaded();
-    else ensureMaterialsPanel().then((c) => c?.ensureMaterialsLoaded());
-  }
-  function renderMaterialsAssociations() {
-    if (materialsPanelCtrl) materialsPanelCtrl.renderMaterialsAssociations();
-  }
-  function renderN2bHints() {
-    if (materialsPanelCtrl) materialsPanelCtrl.renderN2bHints();
-    else if (textProjectId && textBlockId) ensureMaterialsPanel().then((c) => c?.renderN2bHints());
-  }
-  function readMaterialsAssociations() {
-    return materialsPanelCtrl ? materialsPanelCtrl.readMaterialsAssociations() : [];
-  }
-  function materialAdvice(message) {
-    return materialsPanelCtrl ? materialsPanelCtrl.materialAdvice(message) : String(message || "");
-  }
-
-  function ensureTextBridges() {
-    if (textBridgesCtrl) return Promise.resolve(textBridgesCtrl);
-    if (!textBridgesPromise) {
-      textBridgesPromise = importMod("/assets/text-bridges.mjs")
-        .then(({ mountTextBridges }) => {
-          textBridgesCtrl = mountTextBridges({
-            doc,
-            win,
-            $,
-            api,
-            toast,
-            isAuthed,
-            isViewer,
-            getProjectId: () => textProjectId,
-            getProject: () => textProject,
-            getBlockId: () => textBlockId,
-            getBlock: () => textBlock,
-            getHall,
-            formatLocation: (id, isParagraph) => textLocation(id, isParagraph),
-            formatAdvice: (msg) => materialAdvice(msg),
-            readAssociations: () => readMaterialsAssociations(),
-            selectWorkspaceTab,
-            selectTextBlock,
-            navigateToParagraph,
-            gotoTask,
-            onBatchIssued: () => loadTextProject(),
-            onRenderNeoView: () => onRenderNeoView?.(),
-            onInlineGlossaryUpdated: (project) => {
-              if (humanEditor && textBlock && textBlock.project === project) renderHumanEditor();
-            },
-            onVerificationViewChange: (v) => {
-              verificationView = v;
-            },
-          });
-          updateHumanModeBar();
-          return textBridgesCtrl;
-        })
-        .catch((err) => {
-          textBridgesPromise = null;
-          console.error(err);
-          return null;
-        });
-    }
-    return textBridgesPromise;
-  }
-  function resetProjectQa(projectId) {
-    if (textBridgesCtrl) textBridgesCtrl.resetProjectQa(projectId);
-    else ensureTextBridges().then((c) => c?.resetProjectQa(projectId));
-  }
-  async function runProjectQaReport() {
-    const c = await ensureTextBridges();
-    if (c) await c.runProjectQaReport();
-  }
-  function resetProjectUsage(projectId) {
-    if (textBridgesCtrl) textBridgesCtrl.resetProjectUsage(projectId);
-    else ensureTextBridges().then((c) => c?.resetProjectUsage(projectId));
-  }
-  async function runProjectUsageReport() {
-    const c = await ensureTextBridges();
-    if (c) await c.runProjectUsageReport();
-  }
-  async function loadVerification() {
-    const c = await ensureTextBridges();
-    if (c) await c.loadVerification();
-  }
-  function renderVerification() {
-    if (textBridgesCtrl) textBridgesCtrl.renderVerification();
-    else if (textProjectId && textBlockId) ensureTextBridges().then((c) => c?.renderVerification());
-  }
-  async function loadTextVersions() {
-    const c = await ensureTextBridges();
-    if (c) await c.loadTextVersions();
-  }
-
-  function ensureTextImportExport() {
-    if (textImportExportCtrl) return Promise.resolve(textImportExportCtrl);
-    if (!textImportExportPromise) {
-      textImportExportPromise = importMod("/assets/text-import-export.mjs").then((m) => {
-        textImportExportCtrl = m.mountTextImportExport({
-          doc,
-          api,
-          isAuthed,
-          isViewer,
-          getProjectId: () => textProjectId,
-          getProject: () => textProject,
-          formatLocation: (id) => textLocation(id),
-          decodeImportedText,
-          onImported: () => loadText(),
-        });
-        return textImportExportCtrl;
-      });
-    }
-    return textImportExportPromise;
-  }
-  function renderExport() {
-    if (textImportExportCtrl) textImportExportCtrl.renderExport();
-    else ensureTextImportExport().then((c) => c.renderExport());
-  }
-  function renderImport() {
-    if (textImportExportCtrl) textImportExportCtrl.renderImport();
-    else ensureTextImportExport().then((c) => c.renderImport());
-  }
-
-  function ensureTextRenderModule() {
-    if (textRenderMod) return Promise.resolve(textRenderMod);
-    if (!textRenderPromise) {
-      textRenderPromise = importMod("/assets/text-render.mjs")
-        .then((m) => {
-          textRenderMod = m;
-          if (!newProjectDialogBound) {
-            newProjectDialogBound = true;
-            m.mountNewProjectDialog({
-              $,
-              api,
-              isViewer,
-              onCreated: async (created) => {
-                textProjectId = created.id;
-                textBlockId = null;
-                textProject = null;
-                textBlock = null;
-                win.history.replaceState(null, "", textHash());
-                await loadText();
-              },
-            });
-          }
-          return m;
-        })
-        .catch((err) => {
-          textRenderPromise = null;
-          console.error(err);
-          return null;
-        });
-    }
-    return textRenderPromise;
-  }
-
-  function ensureNotesPanel() {
-    if (notesCtrl) return Promise.resolve(notesCtrl);
-    if (!notesPromise) {
-      notesPromise = importMod("/assets/notes-panel.mjs").then((m) => {
-        notesCtrl = m.mountNotesPanel({
-          doc,
-          api,
-          isAuthed,
-          isViewer,
-          getSelection: () => ({
-            project: textProjectId,
-            block: textBlockId,
-            paragraph: textPicked,
-          }),
-          formatLocation: (id) => textLocation(id),
-          confirmAction,
-        });
-        return notesCtrl;
-      });
-    }
-    return notesPromise;
-  }
-  async function loadNotes() {
-    const ctrl = await ensureNotesPanel();
-    await ctrl.load();
-  }
-  async function onNoteAction(action, id) {
-    const ctrl = await ensureNotesPanel();
-    await ctrl.onAction(action, id);
-  }
-
-  function ensureMemoryReferences() {
-    if (memoryRefCtrl) return Promise.resolve(memoryRefCtrl);
-    if (!memoryRefPromise) {
-      memoryRefPromise = importMod("/assets/memory-references.mjs")
-        .then(({ mountMemoryReferences }) => {
-          memoryRefCtrl = mountMemoryReferences({
-            doc,
-            storage,
-            getById: $,
-            api,
-            isViewer,
-            getProjectId: () => textProjectId,
-            getBlockId: () => textBlockId,
-            getSelectedTask,
-            formatLocation: (id) => textLocation(id),
-            onIssued: () => loadTextProject(),
-          });
-          return memoryRefCtrl;
-        })
-        .catch((err) => {
-          memoryRefPromise = null;
-          console.error(err);
-          return null;
-        });
-    }
-    return memoryRefPromise;
-  }
-  function invalidateReferences(clear = false) {
-    if (memoryRefCtrl) memoryRefCtrl.invalidateReferences(clear);
-  }
-  function syncReferenceFacts(facts) {
-    if (memoryRefCtrl) memoryRefCtrl.syncReferenceFacts(facts);
-    else ensureMemoryReferences().then((c) => c?.syncReferenceFacts(facts));
-  }
-  function loadTaskReferences(task) {
-    return ensureMemoryReferences().then((c) => c?.loadTaskReferences(task));
-  }
-  function loadMemoryStatus(facts) {
-    return ensureMemoryReferences().then((c) => c?.loadMemoryStatus(facts));
-  }
-
   async function loadText() {
     try {
       const list = await api("/text");
@@ -549,7 +350,8 @@ export function mountTextController({
 
   async function loadTextProject() {
     const project = textProjectId;
-    if (memoryRefCtrl && memoryRefCtrl.getReferenceScope() !== `${textProjectId}/${textBlockId}`) {
+    const mem = getMemoryRef();
+    if (mem && mem.getReferenceScope() !== `${textProjectId}/${textBlockId}`) {
       syncReferenceFacts(undefined);
     }
     if (textProject?.project.id !== project) {
@@ -558,7 +360,7 @@ export function mountTextController({
       renderText();
     }
     textError = null;
-    if (!memoryRefCtrl || project !== memoryRefCtrl.getMemoryProject()) loadMemoryStatus(null);
+    if (!mem || project !== mem.getMemoryProject()) loadMemoryStatus(null);
     resetProjectQa(project);
     resetProjectUsage(project);
     $("materials-proposals")?.replaceChildren();
@@ -570,7 +372,7 @@ export function mountTextController({
       const loaded = await api("/text/" + encodeURIComponent(project));
       if (project !== textProjectId) return;
       textProject = loaded;
-      textBridgesCtrl?.syncBatchChapters(loaded);
+      getBridges()?.syncBatchChapters(loaded);
       loadMemoryStatus(JSON.stringify(loaded));
       if ($("workspace-tab-materials")?.getAttribute("aria-selected") === "true") {
         ensureMaterialsLoaded();
@@ -730,13 +532,14 @@ export function mountTextController({
     renderN2bHints();
     renderImport();
     renderExport();
-    if (!textRenderMod) {
+    const renderMod = getRenderMod();
+    if (!renderMod) {
       ensureTextRenderModule().then((m) => {
         if (m) renderText();
       });
       return;
     }
-    const { hasSource } = textRenderMod.renderTextWorkbenchDom({
+    const { hasSource } = renderMod.renderTextWorkbenchDom({
       doc,
       $,
       isViewer: isViewer(),
@@ -777,19 +580,20 @@ export function mountTextController({
   async function onTextAction(action) {
     const b = textBlock;
     if (!b || !isAuthed() || isViewer()) return;
-    if (["translate", "revise"].includes(action) && memoryRefCtrl?.hasPending()) {
+    const memRef = getMemoryRef();
+    if (["translate", "revise"].includes(action) && memRef?.hasPending()) {
       selectWorkspaceTab("materials");
       $("reference-panel")?.scrollIntoView({ block: "nearest" });
       textMessage("已有保存的参考确认；请先查询／重试同一次确认，不要重复下诏。", true);
       return;
     }
-    if (["translate", "revise"].includes(action) && (memoryRefCtrl?.getSelectionCount() || 0) > 0) {
+    if (["translate", "revise"].includes(action) && (memRef?.getSelectionCount() || 0) > 0) {
       selectWorkspaceTab("materials");
-      if (action !== memoryRefCtrl.getReferenceKind()) {
-        memoryRefCtrl.resetForKindMismatch(action);
+      if (action !== memRef.getReferenceKind()) {
+        memRef.resetForKindMismatch(action);
         textMessage("用途已变化，已清除旧选择；请重新选择参考并预览。", true);
       } else {
-        memoryRefCtrl.triggerPreview();
+        memRef.triggerPreview();
       }
       return;
     }
@@ -961,12 +765,12 @@ export function mountTextController({
       textProjects,
       textProject,
       textProjectId,
-      textUsageSummaryCache: textBridgesCtrl?.getUsageSummaryCache() || null,
+      textUsageSummaryCache: getBridges()?.getUsageSummaryCache() || null,
     }),
     setTextProjectId: (id) => {
       textProjectId = id;
     },
-    getQaNavigator: () => textBridgesCtrl?.getQaNavigator() || null,
+    getQaNavigator: () => getBridges()?.getQaNavigator() || null,
     getVerificationView: () => verificationView,
   };
 }

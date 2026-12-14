@@ -21,11 +21,12 @@ test("page imports the actual editor, uses a persistent host and retains API con
   const html=await readFile(new URL("./index.html",import.meta.url),"utf8");
   const css=await readFile(new URL("./theme.css",import.meta.url),"utf8");
   const textCtrl=await readFile(new URL("./text-controller.mjs",import.meta.url),"utf8");
+  const textMods=await readFile(new URL("./text-modules.mjs",import.meta.url),"utf8");
   const importExport=await readFile(new URL("./text-import-export.mjs",import.meta.url),"utf8");
   assert.match(html,/href="\/theme\.css"/);
   assert.match(html,/import\("\/assets\/text-controller\.mjs"\)/);
   assert.match(textCtrl,/importMod\(`\/assets\/human-editor\.mjs/);
-  assert.match(textCtrl,/importMod\("\/assets\/text-import-export\.mjs"\)/);
+  assert.match(textMods,/importMod\("\/assets\/text-import-export\.mjs"\)/);
   assert.ok(!html.includes('<script type="module">'), "page script must stay classic so a failed module load cannot break login");
   assert.match(html,/id="text-human-editor"/);
   assert.match(html,/id="text-model-drawer"/);
