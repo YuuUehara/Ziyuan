@@ -407,6 +407,7 @@ fn router_for(app: AppState) -> Router {
             get(text::verification_associations),
         )
         .route("/text/{project}/qa-report", get(text::qa_report))
+        .route("/text/{project}/review-report", get(text::review_report))
         .route("/text/{project}/batch/preview", post(text::batch_preview))
         .route("/text/{project}/batch/issue", post(text::batch_issue))
         .route("/text/{project}/usage", get(text::usage))

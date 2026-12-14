@@ -159,6 +159,80 @@ pub(crate) async fn qa_report(
     Ok(Json(value))
 }
 
+/// 整书审校报告导出（Markdown / CSV，纯只读，观政可读，不落盘）。
+pub(crate) async fn review_report(
+    State(app): State<AppState>,
+    UrlPath(project): UrlPath<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+
+    if query.keys().any(|k| k != "format" && k != "bom") {
+        return Err(ApiError::bad("仅支持 format（md/csv）与 bom 参数。"));
+    }
+    let fmt = query
+        .get("format")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "md".into());
+    if !matches!(fmt.as_str(), "md" | "markdown" | "csv") {
+        return Err(ApiError::bad("format 仅支持 md 或 csv。"));
+    }
+    let is_csv = fmt == "csv";
+    let bom = query
+        .get("bom")
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"));
+    let root = app.0.config.root.clone();
+    let statuses = app
+        .session_result({
+            let root = root.clone();
+            let project = project.clone();
+            move |s| s.translation_status(&root, &project)
+        })
+        .await?;
+    let statuses = match statuses {
+        Ok(statuses) => Some(statuses),
+        Err(AppError::NotFounded) => None,
+        Err(e) => return Err(ApiError::from(e)),
+    };
+    let safe_id: String = project
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(40)
+        .collect();
+    let safe_id = if safe_id.is_empty() {
+        "project".to_owned()
+    } else {
+        safe_id
+    };
+    let body = blocking(move || {
+        let t = Translations::new(&root);
+        if is_csv {
+            t.render_review_report_csv(&project, statuses.as_deref(), bom)
+                .map_err(verification_error)
+        } else {
+            t.render_review_report_markdown(&project, statuses.as_deref())
+                .map_err(verification_error)
+        }
+    })
+    .await?;
+    let (content_type, ext) = if is_csv {
+        ("text/csv; charset=utf-8", "csv")
+    } else {
+        ("text/markdown; charset=utf-8", "md")
+    };
+    let disposition = format!("attachment; filename=\"ziyuan-review-{safe_id}.{ext}\"");
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// 列出本项目已忽略的 QA 误报（纯只读，观政可读）。
 pub(crate) async fn qa_ignores(
     State(app): State<AppState>,

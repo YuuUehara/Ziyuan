@@ -737,3 +737,82 @@ async fn batch_preview_is_viewer_readable_and_batch_issue_enforces_owner_and_fin
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_review_report_export_supports_md_csv_bom_and_viewer_readonly() {
+    let (base, root) = start("review-report", true).await;
+    let p = project(
+        &root,
+        "审校报告测试书",
+        "春眠不觉晓，处处闻啼鸟，夜来风雨声，花落知多少。\n\n第二段原文含数字 42。\n",
+    );
+    let route = format!("/text/{}", p.id);
+
+    // Write one translated block with an extreme short "=极短" paragraph to verify
+    // both length_ratio detection and CSV formula neutralization over HTTP.
+    let block = &p.chapters[0].blocks[0];
+    let mut zh = block.clone();
+    zh.paragraphs[0].text = "=极短".into();
+    zh.paragraphs[1].text = "第二段漏了数字。".into();
+    let out_path = root.join(output_rel(&p.id, &block.block_id));
+    fs::create_dir_all(out_path.parent().unwrap()).unwrap();
+    fs::write(&out_path, zh.serialized().unwrap()).unwrap();
+
+    // Register one cross-chapter issue.
+    let (_, list) = call(&base, &format!("{route}/issues"), Some(VIEWER), None).await;
+    let issue_req = json!({
+        "input": {
+            "paragraph": "c0001-p0001",
+            "related": [],
+            "rule": "称谓",
+            "body": "核对前后称呼一致性"
+        },
+        "fingerprint": list["fingerprint"]
+    });
+    let (code, created) = call(
+        &base,
+        &format!("{route}/issues"),
+        Some(TOKEN),
+        Some(issue_req),
+    )
+    .await;
+    assert_eq!(code, 200, "{created}");
+
+    // Viewer can export Markdown review report (200).
+    let (status, mime, disp, body) =
+        export_get(&base, &format!("{route}/review-report?format=md"), VIEWER).await;
+    assert_eq!(status, 200);
+    assert!(mime.starts_with("text/markdown"), "mime={mime}");
+    assert!(disp.contains(".md"), "disp={disp}");
+    let md = String::from_utf8(body).unwrap();
+    assert!(md.contains("# 整书审校报告：审校报告测试书"), "{md}");
+    assert!(md.contains("核对前后称呼一致性"), "{md}");
+    assert!(md.contains("译文偏短（< 0.25x）"), "{md}");
+
+    // Owner can export CSV with Excel UTF-8 BOM and formula neutralization.
+    let (status, mime, disp, bytes) = export_get(
+        &base,
+        &format!("{route}/review-report?format=csv&bom=1"),
+        TOKEN,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(mime.starts_with("text/csv"), "mime={mime}");
+    assert!(disp.contains(".csv"), "disp={disp}");
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "expected UTF-8 BOM");
+    let csv = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    assert!(
+        csv.contains("section,block,paragraph,code_or_state,detail,source_excerpt,target_excerpt"),
+        "csv={csv}"
+    );
+    assert!(csv.contains("cross_issue,"), "csv={csv}");
+    assert!(csv.contains("length_ratio,"), "csv={csv}");
+    assert!(csv.contains("'=极短"), "csv={csv}");
+
+    // Unknown format returns 400.
+    let (status, _, _, _) =
+        export_get(&base, &format!("{route}/review-report?format=xml"), VIEWER).await;
+    assert_eq!(status, 400);
+
+    fs::remove_dir_all(root).unwrap();
+}

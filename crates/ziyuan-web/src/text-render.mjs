@@ -99,6 +99,116 @@ export const BLOCK_ACTION_WHY = {
   human_stale: "人工版本失效：原文、上下文或朱批已变；请重新保存人工草稿、送审、准奏、定稿",
 };
 
+export function filterProjectOutline(
+  outline,
+  byBlock,
+  { query = "", currentBlockId = null, formatLocation = (id) => String(id || "") } = {},
+) {
+  const list = Array.isArray(outline) ? outline : [];
+  const q = String(query || "").trim().toLowerCase();
+  let totalBlocks = 0;
+  let matchedBlocks = 0;
+  const chapters = [];
+  for (const chapter of list) {
+    const blocks = Array.isArray(chapter.blocks) ? chapter.blocks : [];
+    totalBlocks += blocks.length;
+    const chLabel =
+      formatLocation(chapter.chapter) +
+      (chapter.title || chapter.source_name ? " · " + (chapter.title || chapter.source_name) : "");
+    if (!q) {
+      matchedBlocks += blocks.length;
+      chapters.push({ chapter, chLabel, blocks });
+      continue;
+    }
+    const chapterMatches =
+      chLabel.toLowerCase().includes(q) || String(chapter.chapter || "").toLowerCase().includes(q);
+    if (chapterMatches) {
+      matchedBlocks += blocks.length;
+      chapters.push({ chapter, chLabel, blocks });
+      continue;
+    }
+    const kept = [];
+    for (const bId of blocks) {
+      const st = byBlock?.get?.(bId);
+      const localLabel = String(formatLocation(bId, true) || "").toLowerCase();
+      const fullLabel = String(formatLocation(bId, false) || "").toLowerCase();
+      const stateLabel = String(st?.label || "").toLowerCase();
+      const stateCode = String(st?.state?.state || "").toLowerCase();
+      const matched =
+        String(bId || "").toLowerCase().includes(q) ||
+        localLabel.includes(q) ||
+        fullLabel.includes(q) ||
+        stateLabel.includes(q) ||
+        stateCode.includes(q);
+      if (matched) {
+        matchedBlocks += 1;
+        kept.push(bId);
+      } else if (bId === currentBlockId) {
+        kept.push(bId);
+      }
+    }
+    if (kept.length) chapters.push({ chapter, chLabel, blocks: kept });
+  }
+  return { chapters, matchedBlocks, totalBlocks, active: Boolean(q) };
+}
+
+export function renderTextOutlineDom({
+  doc,
+  $,
+  project,
+  blockId,
+  outlineFilter = "",
+  listLength = 0,
+  formatLocation = (id) => String(id || ""),
+}) {
+  const byBlock = new Map(((project && project.statuses) || []).map((s) => [s.block, s]));
+  const outlineEl = $("text-outline");
+  if (!outlineEl) return;
+  outlineEl.replaceChildren();
+  if (project && (project.outline || []).length) {
+    const filtered = filterProjectOutline(project.outline, byBlock, {
+      query: outlineFilter,
+      currentBlockId: blockId,
+      formatLocation,
+    });
+    if (filtered.active) {
+      const hintText =
+        filtered.matchedBlocks > 0
+          ? `筛选命中 ${filtered.matchedBlocks} / ${filtered.totalBlocks} 组`
+          : `未找到匹配的章节或译稿组（共 ${filtered.totalBlocks} 组，当前选块保留显示）`;
+      outlineEl.appendChild(el(doc, "p", "hint text-outline-filter-hint", hintText));
+    }
+    if (!filtered.chapters.length) {
+      outlineEl.appendChild(el(doc, "p", "hint", "清空筛选词可重新浏览全书目录。"));
+      return;
+    }
+    for (const { chLabel, blocks } of filtered.chapters) {
+      outlineEl.appendChild(el(doc, "div", "text-chapter", chLabel));
+      for (const bId of blocks) {
+        const st = byBlock.get(bId);
+        const btn = el(doc, "button", `text-block-row ${bId === blockId ? "current" : ""}`);
+        btn.type = "button";
+        btn.dataset.view = "";
+        btn.dataset.textBlock = bId;
+        const idSpan = el(doc, "span", "id", formatLocation(bId, true));
+        idSpan.title = `内部编号：${bId}`;
+        btn.appendChild(idSpan);
+        btn.appendChild(el(doc, "span", "state", st ? st.label : ""));
+        outlineEl.appendChild(btn);
+      }
+    }
+  } else {
+    outlineEl.appendChild(
+      el(
+        doc,
+        "p",
+        "hint",
+        listLength ? "此项目还没有导入原文。" : "建好项目并导入原文后，在此选择章节与译稿组。",
+      ),
+    );
+  }
+}
+
 export function renderTextWorkbenchDom({
   doc,
   $,
@@ -110,6 +220,7 @@ export function renderTextWorkbenchDom({
   block,
   picked,
   error,
+  outlineFilter = "",
   formatLocation,
   getZhupiSaved,
   getZhupiValue,
@@ -148,40 +259,15 @@ export function renderTextWorkbenchDom({
         : "尚无文本项目。点「新建项目」建一个，再导入原文。";
   }
 
-  const byBlock = new Map(((project && project.statuses) || []).map((s) => [s.block, s]));
-  const outlineEl = $("text-outline");
-  if (outlineEl) {
-    outlineEl.replaceChildren();
-    if (project && (project.outline || []).length) {
-      for (const chapter of project.outline) {
-        const chLabel =
-          formatLocation(chapter.chapter) +
-          (chapter.title || chapter.source_name ? " · " + (chapter.title || chapter.source_name) : "");
-        outlineEl.appendChild(el(doc, "div", "text-chapter", chLabel));
-        for (const bId of chapter.blocks || []) {
-          const st = byBlock.get(bId);
-          const btn = el(doc, "button", `text-block-row ${bId === blockId ? "current" : ""}`);
-          btn.type = "button";
-          btn.dataset.view = "";
-          btn.dataset.textBlock = bId;
-          const idSpan = el(doc, "span", "id", formatLocation(bId, true));
-          idSpan.title = `内部编号：${bId}`;
-          btn.appendChild(idSpan);
-          btn.appendChild(el(doc, "span", "state", st ? st.label : ""));
-          outlineEl.appendChild(btn);
-        }
-      }
-    } else {
-      outlineEl.appendChild(
-        el(
-          doc,
-          "p",
-          "hint",
-          list.length ? "此项目还没有导入原文。" : "建好项目并导入原文后，在此选择章节与译稿组。",
-        ),
-      );
-    }
-  }
+  renderTextOutlineDom({
+    doc,
+    $,
+    project,
+    blockId,
+    outlineFilter,
+    listLength: list.length,
+    formatLocation,
+  });
 
   const hasSource = !!project?.outline?.some((c) => (c.blocks || []).length);
   const versionsEl = $("text-versions");

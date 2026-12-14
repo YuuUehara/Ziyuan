@@ -53,6 +53,55 @@ export function formatProjectQaStatus(report) {
   return `已完成整书扫描（共 ${s.total_blocks ?? 0} 块，已核对 ${s.checked_blocks ?? 0} 块，未译 ${s.untranslated_blocks ?? 0} 块${ignored}；不代表语义正确）。`;
 }
 
+export async function downloadProjectReviewReport({
+  doc = globalThis.document,
+  fetchFn = (...args) => globalThis.fetch(...args),
+  urlApi = globalThis.URL,
+  projectId,
+  format = "md",
+  bom = false,
+  statusEl = null,
+  toast = null,
+}) {
+  if (!projectId) {
+    if (statusEl) statusEl.textContent = "请先选择项目。";
+    return false;
+  }
+  const fmt = format === "csv" ? "csv" : "md";
+  const query = `format=${fmt}${fmt === "csv" && bom ? "&bom=1" : ""}`;
+  const path = `api/text/${encodeURIComponent(projectId)}/review-report?${query}`;
+  if (statusEl) {
+    statusEl.textContent = `正在导出整书审校报告（${fmt.toUpperCase()}）…`;
+  }
+  try {
+    const response = await fetchFn(path);
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || `导出失败（HTTP ${response.status}）`);
+    }
+    const blob = await response.blob();
+    const safeId = String(projectId).replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 80) || "project";
+    const filename = `ziyuan-review-report-${safeId}.${fmt}`;
+    const objectUrl = urlApi.createObjectURL(blob);
+    const link = doc.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    doc.body?.appendChild?.(link);
+    link.click?.();
+    link.remove?.();
+    setTimeout(() => urlApi.revokeObjectURL?.(objectUrl), 60000);
+    const msg = `已导出整书审校报告：${filename}（只读汇总，不代表语义正确）。`;
+    if (statusEl) statusEl.textContent = msg;
+    toast?.(msg);
+    return true;
+  } catch (e) {
+    const msg = `导出审校报告失败：${e?.message || e}`;
+    if (statusEl) statusEl.textContent = msg;
+    toast?.(msg, true);
+    return false;
+  }
+}
+
 export function renderProjectQaDashboard({
   doc = globalThis.document,
   report,

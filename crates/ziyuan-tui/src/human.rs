@@ -722,6 +722,199 @@ impl App {
         }
     }
 
+    /// `4 人工译稿` 按 `v` 打开当前块版本快照列表与逐段差异对比（纯只读）。
+    pub(crate) fn open_human_versions(&mut self) {
+        let Some((project, block)) = self.human_target() else {
+            return;
+        };
+        let translations = Translations::new(&self.config.root);
+        let mut versions = match translations.list_translation_versions(&project, &block) {
+            Ok(list) => list,
+            Err(error) => {
+                self.error(format!("读取版本快照失败：{error}"));
+                return;
+            }
+        };
+        versions.reverse();
+        if versions.is_empty() {
+            self.modal = Some(crate::app::Modal::Notice(format!(
+                "当前块 {project} / {block} 尚无版本快照。\n保存草稿（s）、准奏（a）或定稿（f）后会自动生成三态快照。"
+            )));
+            return;
+        }
+        let first_id = versions[0].id.clone();
+        let (diff_title, diff_lines) = self.build_human_version_diff(&project, &block, &first_id);
+        self.modal = Some(crate::app::Modal::BlockVersions {
+            project,
+            block,
+            versions,
+            selected: 0,
+            diff_title: Some(diff_title),
+            diff_lines,
+        });
+    }
+
+    pub(crate) fn build_human_version_diff(
+        &self,
+        project: &str,
+        block: &str,
+        version_id: &str,
+    ) -> (String, Vec<String>) {
+        let translations = Translations::new(&self.config.root);
+        let old_bytes = match translations.read_translation_version(project, block, version_id) {
+            Ok(b) => b,
+            Err(e) => return (format!("对比失败：{version_id}"), vec![e.to_string()]),
+        };
+        let (basis_label, changes) = match translations.compare_draft(project, block, &old_bytes) {
+            Ok(c) => ("当前人工草稿", c),
+            Err(_) => match translations.compare_translation(project, block, &old_bytes) {
+                Ok(c) => ("当前已准奏译稿", c),
+                Err(e) => return (format!("对比失败：{version_id}"), vec![e.to_string()]),
+            },
+        };
+        let title = format!("{basis_label} 对比快照 {version_id}");
+        if changes.is_empty() {
+            return (title, vec!["与所选快照内容与标记完全一致。".into()]);
+        }
+        let mut lines = Vec::new();
+        for ch in changes.iter().take(12) {
+            match ch.kind {
+                "changed" => {
+                    lines.push(format!("[{}] 已修改：", ch.paragraph));
+                    if let Some(old) = &ch.old {
+                        lines.push(format!("  - {}", clip_line(old, 72)));
+                    }
+                    if let Some(new) = &ch.new {
+                        lines.push(format!("  + {}", clip_line(new, 72)));
+                    }
+                }
+                "added" => {
+                    lines.push(format!(
+                        "[{}] + {}",
+                        ch.paragraph,
+                        clip_line(ch.new.as_deref().unwrap_or(""), 72)
+                    ));
+                }
+                "removed" => {
+                    lines.push(format!(
+                        "[{}] - {}",
+                        ch.paragraph,
+                        clip_line(ch.old.as_deref().unwrap_or(""), 72)
+                    ));
+                }
+                "markup" => {
+                    lines.push(format!(
+                        "[{}] 仅行内标记（注音/着重/样式）有变化",
+                        ch.paragraph
+                    ));
+                }
+                other => {
+                    lines.push(format!("[{}] {other}", ch.paragraph));
+                }
+            }
+        }
+        if changes.len() > 12 {
+            lines.push(format!("……另余 {} 段差异", changes.len() - 12));
+        }
+        (title, lines)
+    }
+
+    /// `4 人工译稿` 按 `i` 打开当前项目跨章待查列表与快速登记／解决弹窗。
+    pub(crate) fn open_human_issues(&mut self) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        let translations = Translations::new(&self.config.root);
+        let list = match translations.issues(&project) {
+            Ok(list) => list,
+            Err(error) => {
+                self.error(format!("读取跨章待查失败：{error}"));
+                return;
+            }
+        };
+        self.modal = Some(crate::app::Modal::CrossIssues {
+            project,
+            issues: list.issues,
+            selected: 0,
+        });
+    }
+
+    pub(crate) fn add_human_issue(&mut self, body: String) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        let Some(para_id) = self
+            .human
+            .paragraphs
+            .get(self.human.selected)
+            .map(|p| p.id.clone())
+        else {
+            self.error("请先选中一个段落再登记跨章待查");
+            return;
+        };
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            self.error("待查说明不能为空");
+            return;
+        }
+        let translations = Translations::new(&self.config.root);
+        let list = match translations.issues(&project) {
+            Ok(list) => list,
+            Err(error) => {
+                self.error(format!("读取材料指纹失败：{error}"));
+                return;
+            }
+        };
+        let input = ziyuan_app::translation::IssueInput {
+            paragraph: para_id.clone(),
+            related: Vec::new(),
+            rule: "终端巡检待查".into(),
+            body: trimmed.to_owned(),
+        };
+        match translations.add_issue(&project, &input, &list.fingerprint) {
+            Ok(rec) => {
+                self.info(format!(
+                    "已登记跨章待查 #{}（锚定段 {para_id}）",
+                    rec.issue_id
+                ));
+                self.open_human_issues();
+            }
+            Err(error) => self.error(format!("登记跨章待查失败：{error}")),
+        }
+    }
+
+    pub(crate) fn resolve_human_issue(
+        &mut self,
+        project: &str,
+        issue: &ziyuan_app::translation::IssueView,
+    ) {
+        if !issue.current {
+            self.error("该条待查所涉材料已变化，请先在网页或 CLI 重新核对后再解决");
+            return;
+        }
+        if issue.record.state == ziyuan_app::translation::IssueState::Resolved {
+            self.info(format!("跨章待查 #{} 已为解决状态", issue.record.issue_id));
+            return;
+        }
+        let translations = Translations::new(&self.config.root);
+        let review = ziyuan_app::translation::IssueReview {
+            version: issue.record.version,
+            fingerprint: issue.fingerprint.clone(),
+            state: ziyuan_app::translation::IssueState::Resolved,
+            reason: "终端人工核对已解决".into(),
+            recheck: false,
+        };
+        match translations.review_issue(project, issue.record.issue_id, &review) {
+            Ok(rec) => {
+                self.info(format!("跨章待查 #{} 已标为已解决", rec.issue_id));
+                self.open_human_issues();
+            }
+            Err(error) => self.error(format!("更新跨章待查失败：{error}")),
+        }
+    }
+
     fn human_target(&mut self) -> Option<(String, String)> {
         let project = self.current_human_project();
         let block = self.current_human_block();
@@ -733,6 +926,15 @@ impl App {
             }
         }
     }
+}
+
+fn clip_line(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim().replace('\n', " ");
+    let mut out: String = trimmed.chars().take(max_chars).collect();
+    if trimmed.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
 }
 
 fn shift(index: usize, len: usize, delta: isize) -> usize {

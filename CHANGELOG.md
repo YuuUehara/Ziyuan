@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 1.58.0 — 2026-12-14
+
+- **翰林院整书审校报告导出、TUI 版本对比与跨章待查对齐及 Web 译稿交互增强（零新增事件与玉玺代码）**：
+  - **整书审校汇总报告离线导出（[review_report.rs](crates/ziyuan-app/src/translation/verification/review_report.rs) + CLI `ziyuan text review-report` + Web `GET /api/text/{project}/review-report`）**：将全书进度统计、确定性 QA 明细（含已忽略数）、跨章待查清单与源/译字数异常比例段（原文 ≥ 15 非空白字符且译/原 `< 0.25×` 或 `> 4.0×`）汇总为只读审校报告，支持 Markdown（`--format md`）与 RFC-4180 CSV（`--format csv [--bom]`，对前导 `=`/`+`/`-`/`@`/`\t`/`\r` 中和防表格公式注入）；CLI 另支持 `--output` 写文件与 `--json` 结构化摘要，Web 在「通读交稿 → 整书质检总览」提供「导出审校报告 (MD) / (CSV)」只读按钮（观政令牌 200 可读、绝不写盘）。
+  - **TUI「4 人工译稿」三端能力对齐（[human.rs](crates/ziyuan-tui/src/human.rs) + [modals.rs](crates/ziyuan-tui/src/render/modals.rs)）**：
+    - 按 `v` 打开当前块「译稿版本快照与差异对比」弹窗（`↑↓` 切换各自动/手工快照、`Tab` 在「对比现行译稿」与「对比人工草稿」间切换、实时渲染段落增删与标记变化）；
+    - 按 `i` 打开当前项目「跨章待查」弹窗（浏览全部待查条目与过期标记、`a` 就地为当前段新增跨章待查、`d` 将选中条目记为 `resolved`）；同步更新底栏与 `?` 全快捷键速查。
+  - **Web「奉天门」翰林院译稿体验增强（[text-render.mjs](crates/ziyuan-web/src/text-render.mjs) + [human-editor.mjs](crates/ziyuan-web/src/human-editor.mjs) + [text-controller.mjs](crates/ziyuan-web/src/text-controller.mjs)）**：
+    - 左侧章节与译稿组大纲上方新增实时快筛框（`#text-outline-filter`，支持按章节名、块号或状态同步纯 DOM 筛选、无额外轮询请求，且始终保留当前选块可见，观政可用）；
+    - 手工译稿逐段新增「译/原字数比例软提示」（`.human-ratio-warn`，采用宋韵五境语义变量 `--warn`，仅作防漏译/串段软提示，绝不阻止保存或定稿）；
+    - 切换译稿组、切换项目或 QA 跨块跳转前检测未保存人工草稿并经确认防护（连同既有 `beforeunload` 页面离开保护），`node --test` 增至 **211** 条。
+- 登记次版本 `1.58.0`（序号 97，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [使用指南](docs/guide.md)、[翰林院译书指南](docs/novel-translation.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.58.0 验收记录](docs/acceptance/1.58.0.md)。
+
 ## 1.57.0 — 2026-12-14
 
 - **工部编程 Agent 闭环稳健性进阶与离线多轮回归评测（不堆新工具，零新增事件与玉玺代码）**：

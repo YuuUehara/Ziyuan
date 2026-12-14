@@ -250,9 +250,10 @@ ziyuan text verification record "$project" "$block" --file checks.json --json
 - **段旁实时译文记忆推荐（Web 手工编辑器与 `GET /api/text/{project}/blocks/{block}/tm-suggest`）**：
   - 在「译稿 → 手工翻译」逐段聚焦输入框时，自动向后端只读查询当前项目内最相近的 Top-K 参考译文（融合本地 `tm.json` 字符双元组相似度与当前项目已建定稿 `ziyuan-memory` 命中，自动排除当前段自身并拒绝扩大跨项目范围）。
   - 推荐区严格只读，**绝不自动覆盖译文或改动草稿脏状态**（仅提供手动「复制参考」）；切换段落或块时自动丢弃过期响应，观政模式同样可只读查阅。
-- **QA 误报白名单与连续巡检栏（`ziyuan text qa-ignore` 与 Web 译稿页）**：
+- **QA 误报白名单、连续巡检栏与整书审校报告导出（`ziyuan text qa-ignore` / `ziyuan text review-report` 与 Web 译稿页）**：
   - 确认某条确定性 QA 提示属于刻意保留的原文拟声词或格式时，可在整书质检列表或巡检栏点「**标记忽略**」（命令行 `ziyuan text qa-ignore <项目ID> <块ID> <段号|-> <问题码> [--note <说明>]`），记录只写入本项目 `.ziyuan/text-projects/<项目>/qa-ignores.json`（不记朝廷事件，不影响定稿门控）；后续单块 `qa` 与整书 `qa-report` 均自动过滤并在汇总中标出「已忽略 N」，随时可展开折叠列表点「**恢复检查**」（命令行加 `--remove`）。观政模式只读，写操作回 403。
   - 从「整书质检总览」点任一条问题的「**定位编辑**」切回译稿页后，编辑器上方自动出现「**QA 连续巡检栏**」，可用按钮或快捷键 `Alt+[` / `Alt+]` 跨块连续跳转上一条／下一条问题，或一键忽略并跳到下一条。
+  - **整书审校报告离线导出（`ziyuan text review-report <项目ID> [--format md|csv] [--bom] [--output <文件>] [--json]`）**：一键把全书块进度统计、确定性 QA 明细、跨章待查条目与源/译字数异常比例段（原文 ≥ 15 非空白字符且译/原 `< 0.25×` 或 `> 4.0×`）导出为 Markdown 或 RFC-4180 CSV（可选 `--bom` 供 Excel 正确识别中文，并对前导 `=`/`+`/`-`/`@`/`\t`/`\r` 中和防公式注入）。Web 端在「通读交稿 → 整书质检总览」提供「导出审校报告 (MD) / (CSV)」只读按钮（`GET /api/text/{project}/review-report?format=md|csv[&bom=1]`，观政模式可用）；**手工编辑器另在左侧章节大纲上方提供实时快筛框（按章节名、块号或状态筛选并始终保留当前选块）、在段落下方提供不阻断保存的译/原字数比例软提示，以及切换译稿组／项目时的未保存草稿确认防护**。
 - **译稿页一键「收术语 / 收人物」与资料页「候选术语审定台」（`POST /api/text/{project}/materials/quick-add`、`GET/POST /api/text/{project}/blocks/{block}/term-proposals`）**：
   - 在手工翻译工具栏选中原文或译文中的专名后点「**收术语**」或「**收人物**」，弹出轻量表单自动带入选中文本，确认后直接写入或按同源词／姓名合并到本项目本地资料草稿（`material-draft.json`）。
   - 在「资料 → 交换备份」点「**提取候选术语到 proposals**」（命令行 `ziyuan text termbase propose <项目ID> <块ID> [--write]`），会按源语言特征提取尚未收录的片假名、引号短语（`「…」`／`『…』`／`《…》`／`«…»`）或高频大写专名候选（写用户同步写入 `proposals/term-candidates.json`，观政模式通过 `GET` 只读预览不写盘），并在页面展开候选术语审定台：支持点段落位置直接跳转核对原文，单条或批量填写认可译法后点「**收入草稿**」并入本地暂定草稿。全程**不修改当前译稿正文或草稿脏状态，也绝不自动进入生产上下文**；仍须校验、准备并「批准上下文」后方才生效。
@@ -265,7 +266,7 @@ ziyuan text verification record "$project" "$block" --file checks.json --json
 
 - **本地翻译记忆条目（`tm.json`）与 TMX 交换**：在「资料」工具栏点「翻译记忆」（命令行 `ziyuan text tm list|add|update|delete|adopt|build <项目ID>`）可维护项目内原译文对并记录采纳次数；底部「翻译记忆交换」与命令行 `ziyuan text tmx export/preview/import` 支持纯文本 TMX（UTF-8 及上述旧编码）预览后合并导入（遇复杂行内标记或 DTD 会拒绝）。注意：**这是局部条目管理**；使用局部/远程向量索引从定稿检索并向模型显式选用参考见[译文记忆与参考选用](memory.md)。
 - **审校评论（`comments.json`）**：在「资料」页签对当前块与段落添加、回复、指派、解决或重新打开评论（操作后自动刷新列表；命令行 `ziyuan text comment ...` 与 `tbx export|import` 均支持 `--json`）。
-- **跨章待查**：在「资料 → 跨章待查」（命令行 `ziyuan text issue list|add|review`）登记跨章节一致性存疑（最多关联 16 段），支持从问题跳回对应编辑段，状态为 `pending` / `confirmed` / `intentional` / `resolved`。原文、译稿或已批准资料变化后旧结果标为过期，须重新核对再处理。
+- **跨章待查**：在「资料 → 跨章待查」、TUI「4 人工译稿」按 `i`（支持 `a` 就地登记、`d` 标为已解决）或命令行 `ziyuan text issue list|add|review` 登记跨章节一致性存疑（最多关联 16 段），支持从问题跳回对应编辑段，状态为 `pending` / `confirmed` / `intentional` / `resolved`。原文、译稿或已批准资料变化后旧结果标为过期，须重新核对再处理。
 
 ### 全文检索与草稿替换
 
@@ -278,7 +279,7 @@ ziyuan text verification record "$project" "$block" --file checks.json --json
 
 ### 译稿版本与格式回填
 
-- **三态自动快照与词级对照 Diff**：每次保存人工草稿（`draft`）、准奏（`approved`）与定稿（`finalized`）都会在 `.ziyuan/text-projects/<项目>/versions/<块>/` 写入快照，每种自动状态默认保留最新 3 份；手工点击「保存当前快照」（`text version save`）保存的快照不会自动清理。在「项目管理 → 译稿版本」（命令行 `text version list|compare|compare-draft|prune`）可逐段展示中英文词／字级红删绿增 Diff 卡片、字数变化统计、可折叠「双栏原文对照」抽屉与标记差异，或清理旧快照（默认只预览，确认/`--yes` 才删）。
+- **三态自动快照与词级对照 Diff**：每次保存人工草稿（`draft`）、准奏（`approved`）与定稿（`finalized`）都会在 `.ziyuan/text-projects/<项目>/versions/<块>/` 写入快照，每种自动状态默认保留最新 3 份；手工点击「保存当前快照」（`text version save`）保存的快照不会自动清理。在「项目管理 → 译稿版本」、TUI「4 人工译稿」按 `v`（`↑↓` 切快照、`Tab` 切对比现行译稿或人工草稿）或命令行 `text version list|compare|compare-draft|prune` 可逐段展示中英文词／字级红删绿增 Diff 卡片、字数变化统计、可折叠「双栏原文对照」抽屉与标记差异，或清理旧快照（默认只预览，确认/`--yes` 才删）。
 - **DOCX／EPUB／SRT 定稿回填**：确认全部块有效定稿且段落数／段号与原件完全一致时，通过「通读交稿 → 导出文档或字幕」或 `ziyuan text export-docx`、`export-epub`、`export-srt` 将定稿写回新文件（目标文件不可已存在，父目录须存在）。DOCX／EPUB 保留表格、图片与 spine 结构并按原文字节点长度比例分配译文，粗斜体边界为近似映射；遇嵌套段落或无法无损保留的译文标记时整批拒绝，不猜对应关系。需完整保留译文注音、着重号与叠加粗斜体时请导出 HTML。
 
 <a id="原件与成稿导出"></a>

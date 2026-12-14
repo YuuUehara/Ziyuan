@@ -15,6 +15,136 @@ use crate::app::{
 impl App {
     pub(crate) fn modal_key(&mut self, key: KeyEvent) {
         match self.modal {
+            Some(Modal::BlockVersions { .. }) => {
+                let Some(Modal::BlockVersions {
+                    project,
+                    block,
+                    versions,
+                    mut selected,
+                    mut diff_title,
+                    mut diff_lines,
+                }) = self.modal.take()
+                else {
+                    return;
+                };
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => {}
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        if !versions.is_empty() {
+                            selected = selected.saturating_sub(1);
+                            let vid = versions[selected].id.clone();
+                            let (t, l) = self.build_human_version_diff(&project, &block, &vid);
+                            diff_title = Some(t);
+                            diff_lines = l;
+                        }
+                        self.modal = Some(Modal::BlockVersions {
+                            project,
+                            block,
+                            versions,
+                            selected,
+                            diff_title,
+                            diff_lines,
+                        });
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if !versions.is_empty() {
+                            selected = (selected + 1).min(versions.len() - 1);
+                            let vid = versions[selected].id.clone();
+                            let (t, l) = self.build_human_version_diff(&project, &block, &vid);
+                            diff_title = Some(t);
+                            diff_lines = l;
+                        }
+                        self.modal = Some(Modal::BlockVersions {
+                            project,
+                            block,
+                            versions,
+                            selected,
+                            diff_title,
+                            diff_lines,
+                        });
+                    }
+                    KeyCode::Enter => {
+                        if let Some(v) = versions.get(selected) {
+                            let (t, l) = self.build_human_version_diff(&project, &block, &v.id);
+                            diff_title = Some(t);
+                            diff_lines = l;
+                        }
+                        self.modal = Some(Modal::BlockVersions {
+                            project,
+                            block,
+                            versions,
+                            selected,
+                            diff_title,
+                            diff_lines,
+                        });
+                    }
+                    _ => {
+                        self.modal = Some(Modal::BlockVersions {
+                            project,
+                            block,
+                            versions,
+                            selected,
+                            diff_title,
+                            diff_lines,
+                        });
+                    }
+                }
+                return;
+            }
+            Some(Modal::CrossIssues { .. }) => {
+                let Some(Modal::CrossIssues {
+                    project,
+                    issues,
+                    mut selected,
+                }) = self.modal.take()
+                else {
+                    return;
+                };
+                match key.code {
+                    KeyCode::Esc | KeyCode::Char('q') => {}
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        selected = selected.saturating_sub(1);
+                        self.modal = Some(Modal::CrossIssues {
+                            project,
+                            issues,
+                            selected,
+                        });
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if !issues.is_empty() {
+                            selected = (selected + 1).min(issues.len() - 1);
+                        }
+                        self.modal = Some(Modal::CrossIssues {
+                            project,
+                            issues,
+                            selected,
+                        });
+                    }
+                    KeyCode::Char('a') => {
+                        self.modal = Some(text_input(InputKind::HumanIssueAdd, String::new(), 0));
+                    }
+                    KeyCode::Char('x') => {
+                        if let Some(issue) = issues.get(selected).cloned() {
+                            self.resolve_human_issue(&project, &issue);
+                        } else {
+                            self.modal = Some(Modal::CrossIssues {
+                                project,
+                                issues,
+                                selected,
+                            });
+                        }
+                    }
+                    KeyCode::Char('r' | 'R') => self.open_human_issues(),
+                    _ => {
+                        self.modal = Some(Modal::CrossIssues {
+                            project,
+                            issues,
+                            selected,
+                        });
+                    }
+                }
+                return;
+            }
             Some(Modal::Help { ref mut scroll }) => {
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('?' | 'q') => self.modal = None,
@@ -233,7 +363,9 @@ impl App {
             | Modal::Revert(_)
             | Modal::Doctor(_)
             | Modal::BatchEnqueue { .. }
-            | Modal::Help { .. } => {}
+            | Modal::Help { .. }
+            | Modal::BlockVersions { .. }
+            | Modal::CrossIssues { .. } => {}
         }
         if key.code == KeyCode::Enter && matches!(self.modal, Some(Modal::Input { .. })) {
             self.submit_input();
@@ -252,6 +384,10 @@ impl App {
         else {
             return;
         };
+        if matches!(kind, InputKind::HumanIssueAdd) {
+            self.add_human_issue(text);
+            return;
+        }
         if matches!(kind, InputKind::HumanEdit) {
             self.set_human_paragraph(text);
             self.info(
@@ -578,7 +714,7 @@ impl App {
                     },
                 );
             }
-            InputKind::HumanEdit => {}
+            InputKind::HumanEdit | InputKind::HumanIssueAdd => {}
             InputKind::DagAdd(parent) => {
                 if text.is_empty() {
                     self.error("子诏令内容不能为空");

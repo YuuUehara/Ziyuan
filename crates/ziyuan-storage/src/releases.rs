@@ -1,5 +1,5 @@
 /// 各发布版本，按序号（[`crate::LogReport::readable_since`] 所用，从 1 起）排列。
-pub const RELEASES: [&str; 96] = [
+pub const RELEASES: [&str; 97] = [
     "0.1.0",
     "0.2.0",
     "0.3.0",
@@ -117,6 +117,7 @@ pub const RELEASES: [&str; 96] = [
     "1.55.0",
     "1.56.0",
     "1.57.0",
+    "1.58.0",
 ];
 
 /// 序号对应的发布版本号；超出所知的报本版。

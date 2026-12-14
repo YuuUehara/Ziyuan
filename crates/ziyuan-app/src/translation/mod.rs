@@ -103,10 +103,11 @@ pub use usage::{
 };
 pub use verification::{
     AdviceLink, Disposition, EvidenceInput, EvidenceStatus, GlossaryHint, KNOWN_QA_CODES,
-    LexicalEvidence, ParagraphVerification, ProjectQaBlockSummary, ProjectQaIssue, ProjectQaReport,
-    ProjectQaSummary, QaIgnore, QaIssue, QaReport, Resolution, ReviewAdvice, SemanticCategory,
-    SemanticCheck, TranslationChange, VerificationInput, VerificationRecord,
-    VerificationRecordView, VerificationSnapshot, VerificationView,
+    LengthRatioAnomaly, LexicalEvidence, ParagraphVerification, ProjectQaBlockSummary,
+    ProjectQaIssue, ProjectQaReport, ProjectQaSummary, ProjectReviewReport, QaIgnore, QaIssue,
+    QaReport, Resolution, ReviewAdvice, ReviewReportIssue, SemanticCategory, SemanticCheck,
+    TranslationChange, VerificationInput, VerificationRecord, VerificationRecordView,
+    VerificationSnapshot, VerificationView,
 };
 pub use versions::{
     AUTO_KEEP_PER_STATE, AutoSnapshot, PruneReport, VERSION_FILE_FORMAT, VersionFile, VersionInfo,

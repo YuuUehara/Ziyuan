@@ -36,6 +36,8 @@ pub(crate) const TRANSLATION_HELP: &str = r#"译书（均支持 --json）：
   ziyuan text context diff <项目ID>                    只读对比本地草稿与已批准资料
   ziyuan text qa <项目ID> <块ID>                       确定性检查（空译、数字、段号、源语残留、标点、术语）
   ziyuan text qa-report <项目ID> [--json]              整书级批量确定性 QA 汇总（纯只读，汇总各块与问题分布）
+  ziyuan text review-report <项目ID> [--format md|csv] [--bom] [--output <文件>] [--json]
+                                                    导出整书审校报告（进度、QA、跨章待查与字数比异常，纯只读）
   ziyuan text qa-ignore <项目ID> [--json]              列出已忽略的 QA 误报白名单
   ziyuan text qa-ignore <项目ID> <块ID> <段号|-> <问题码> [--note <说明>] [--remove] [--json]
                                                     标记忽略或取消忽略指定 QA 误报（仅写本地 qa-ignores.json）
@@ -105,6 +107,12 @@ pub(crate) enum TranslationAction {
     ContextDiff(String),
     Qa(String, String),
     QaReport(String),
+    ReviewReport {
+        project: String,
+        format: String,
+        bom: bool,
+        output: Option<PathBuf>,
+    },
     QaIgnoreList(String),
     QaIgnoreEdit {
         project: String,
@@ -238,6 +246,52 @@ pub(crate) fn parse(args: &[String]) -> Result<TranslationAction, Box<dyn Error>
         ["qa-report", p] if positional(p) => TranslationAction::QaReport((*p).into()),
         ["qa-report", ..] => {
             return Err("用法: ziyuan text qa-report <项目ID> [--json]".into());
+        }
+        ["review-report", p, rest @ ..] if positional(p) => {
+            let usage = "用法: ziyuan text review-report <项目ID> [--format md|csv] [--bom] [--output <文件>] [--json]";
+            let mut format = "md".to_owned();
+            let mut bom = false;
+            let mut output: Option<PathBuf> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--format" => {
+                        let Some(val) = rest.get(i + 1) else {
+                            return Err(usage.into());
+                        };
+                        match *val {
+                            "md" | "markdown" => format = "md".into(),
+                            "csv" => format = "csv".into(),
+                            _ => return Err(usage.into()),
+                        }
+                        i += 2;
+                    }
+                    "--bom" => {
+                        bom = true;
+                        i += 1;
+                    }
+                    "--output" => {
+                        let Some(val) = rest.get(i + 1) else {
+                            return Err(usage.into());
+                        };
+                        if val.starts_with('-') || val.trim().is_empty() {
+                            return Err(usage.into());
+                        }
+                        output = Some(PathBuf::from(val));
+                        i += 2;
+                    }
+                    _ => return Err(usage.into()),
+                }
+            }
+            TranslationAction::ReviewReport {
+                project: (*p).into(),
+                format,
+                bom,
+                output,
+            }
+        }
+        ["review-report", ..] => {
+            return Err("用法: ziyuan text review-report <项目ID> [--format md|csv] [--bom] [--output <文件>] [--json]".into());
         }
         ["batch-preview", p, rest @ ..] => {
             let (project, req, _) = batch::parse_batch_args(false, p, rest)?;

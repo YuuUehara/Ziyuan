@@ -34,6 +34,7 @@ export function mountTextBridges({
 }) {
   let projectQaCtrl = null;
   let projectQaCtrlPromise = null;
+  let projectQaResetScope = undefined;
   let qaNavigator = null;
 
   let projectUsageCtrl = null;
@@ -151,11 +152,15 @@ export function mountTextBridges({
   }
 
   function resetProjectQa(projectId) {
-    qaNavigator?.close();
     if (projectQaCtrl) {
+      qaNavigator?.close();
+      projectQaResetScope = projectId;
       projectQaCtrl.reset(projectId);
       return;
     }
+    if (projectQaResetScope === projectId) return;
+    projectQaResetScope = projectId;
+    qaNavigator?.close();
     const status = $("project-qa-status");
     if (status) {
       status.textContent = projectId
@@ -170,6 +175,20 @@ export function mountTextBridges({
   async function runProjectQaReport() {
     const ctrl = await ensureProjectQaController();
     await ctrl.run();
+  }
+
+  async function exportProjectReviewReport(format = "md", bom = false) {
+    const mod = await loadProjectQaMod();
+    if (!mod?.downloadProjectReviewReport) return false;
+    return mod.downloadProjectReviewReport({
+      doc,
+      fetchFn: (...args) => win.fetch(...args),
+      projectId: getProjectId(),
+      format,
+      bom,
+      statusEl: $("project-qa-status"),
+      toast,
+    });
   }
 
   function ensureProjectUsageController() {
@@ -349,6 +368,12 @@ export function mountTextBridges({
   }
 
   $("project-qa-run")?.addEventListener("click", runProjectQaReport);
+  $("project-review-report-md")?.addEventListener("click", () =>
+    exportProjectReviewReport("md", false),
+  );
+  $("project-review-report-csv")?.addEventListener("click", () =>
+    exportProjectReviewReport("csv", true),
+  );
   $("materials-project-qa-jump")?.addEventListener("click", () => {
     selectWorkspaceTab("delivery");
     runProjectQaReport();
@@ -410,6 +435,7 @@ export function mountTextBridges({
   return {
     resetProjectQa,
     runProjectQaReport,
+    exportProjectReviewReport,
     resetProjectUsage,
     runProjectUsageReport,
     loadVerification,

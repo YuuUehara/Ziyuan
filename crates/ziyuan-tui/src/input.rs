@@ -717,6 +717,8 @@ impl App {
             KeyCode::Char('g') => self.open_human_glossary(),
             KeyCode::Char('Q') => self.open_human_qa_jump(),
             KeyCode::Char('b') => self.open_human_batch_preview(),
+            KeyCode::Char('v') => self.open_human_versions(),
+            KeyCode::Char('i') => self.open_human_issues(),
             KeyCode::Char('r') => self.reload_human(),
             _ => {}
         }

@@ -52,6 +52,11 @@ impl App {
                     ),
                     InputKind::Rename(_) => ("易名", "姓名 字 号：", false),
                     InputKind::HumanEdit => ("人工译文", "这一段的译文：", false),
+                    InputKind::HumanIssueAdd => (
+                        "登记跨章待查（锚定当前段）",
+                        "问题说明（写明存疑点）：",
+                        false,
+                    ),
                     InputKind::DagAdd(_) => ("运行中追加子诏令", "子诏令内容：", false),
                     InputKind::DagDeps(_) => {
                         ("修改前置依赖", "依赖子诏令 ID（如 2,3，留空清空）：", false)
@@ -574,6 +579,7 @@ impl App {
                     ),
                     ("g", "当前段只读原文术语速查"),
                     ("Q", "整书确定性 QA 问题跳转列表（Enter 直跳对应块段）"),
+                    ("v / i", "块级版本快照差异对比 / 跨章待查查看、登记与解决"),
                     (
                         "b",
                         "受控批量推演预览与指纹确认入队（Tab 切类型、-/+ 调上限）",
@@ -629,6 +635,127 @@ impl App {
                     .block(modal_block(format!(
                         "紫禁城 · 快捷键速查（当前：{current_tab}）"
                     )));
+                frame.render_widget(paragraph, popup);
+            }
+            Modal::BlockVersions {
+                project,
+                block,
+                versions,
+                selected,
+                diff_title,
+                diff_lines,
+            } => {
+                let mut lines: Vec<Line<'static>> = Vec::new();
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "快照列表（共 {} 份，由新到旧 · ↑↓ 切换实时对比）：",
+                        versions.len()
+                    ),
+                    Style::new().fg(GOLD).bold(),
+                )));
+                const MAX_VROWS: usize = 6;
+                let start = selected.saturating_sub(MAX_VROWS / 2);
+                for (idx, info) in versions.iter().enumerate().skip(start).take(MAX_VROWS) {
+                    let prefix = if idx == *selected { "▶ " } else { "  " };
+                    let label_note = if info.label.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", info.label)
+                    };
+                    let style = if idx == *selected {
+                        Style::new().fg(Color::Black).bg(GOLD).bold()
+                    } else {
+                        Style::new()
+                    };
+                    lines.push(Line::from(Span::styled(
+                        format!("{prefix}[{}] {}{label_note}", info.state.label(), info.id),
+                        style,
+                    )));
+                }
+                lines.push(Line::default());
+                if let Some(title) = diff_title {
+                    lines.push(Line::from(Span::styled(
+                        format!("【{title}】"),
+                        Style::new().fg(Color::Cyan).bold(),
+                    )));
+                }
+                for dline in diff_lines.iter().take(12) {
+                    let style = if dline.trim_start().starts_with("- ") {
+                        Style::new().fg(Color::Red)
+                    } else if dline.trim_start().starts_with("+ ") {
+                        Style::new().fg(Color::Green)
+                    } else {
+                        Style::new()
+                    };
+                    lines.push(Line::from(Span::styled(dline.clone(), style)));
+                }
+                lines.push(Line::default());
+                lines.push(Line::from("纯只读对比 · ↑↓ 选择快照 · Enter 刷新 · Esc 关闭").dim());
+                let width = 88u16.min(area.width);
+                let height = 24u16.min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                let paragraph = Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .block(modal_block(format!("译稿版本对比 · {project} / {block}")));
+                frame.render_widget(paragraph, popup);
+            }
+            Modal::CrossIssues {
+                project,
+                issues,
+                selected,
+            } => {
+                let mut lines: Vec<Line<'static>> = Vec::new();
+                if issues.is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        "当前项目暂无跨章待查记录；按 a 可在当前段登记一条跨章待查。",
+                        Style::new().fg(Color::Yellow),
+                    )));
+                } else {
+                    const MAX_IROWS: usize = 12;
+                    let start = selected.saturating_sub(MAX_IROWS / 2);
+                    for (idx, view) in issues.iter().enumerate().skip(start).take(MAX_IROWS) {
+                        let state = match view.record.state {
+                            ziyuan_app::translation::IssueState::Pending => "待核查",
+                            ziyuan_app::translation::IssueState::Confirmed => "已确认",
+                            ziyuan_app::translation::IssueState::Intentional => "刻意保留",
+                            ziyuan_app::translation::IssueState::Resolved => "已解决",
+                        };
+                        let stale = if view.current { "" } else { " [过期]" };
+                        let prefix = if idx == *selected { "▶ " } else { "  " };
+                        let style = if idx == *selected {
+                            Style::new().fg(Color::Black).bg(GOLD).bold()
+                        } else {
+                            Style::new()
+                        };
+                        let body_short: String = view.record.input.body.chars().take(36).collect();
+                        lines.push(Line::from(Span::styled(
+                            format!(
+                                "{prefix}#{} [{state}{stale}] {} · {}：{body_short}",
+                                view.record.issue_id,
+                                view.record.input.paragraph,
+                                view.record.input.rule
+                            ),
+                            style,
+                        )));
+                    }
+                }
+                lines.push(Line::default());
+                lines.push(
+                    Line::from("↑↓ 选择 · a 在当前段登记待查 · x 标为已解决 · r 刷新 · Esc 关闭")
+                        .dim(),
+                );
+                let width = 88u16.min(area.width);
+                let height = (lines.len() as u16 + 4).clamp(7, 22).min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                let paragraph =
+                    Paragraph::new(lines)
+                        .wrap(Wrap { trim: false })
+                        .block(modal_block(format!(
+                            "跨章待查 · {project}（共 {} 条）",
+                            issues.len()
+                        )));
                 frame.render_widget(paragraph, popup);
             }
         }

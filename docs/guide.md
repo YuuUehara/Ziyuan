@@ -673,7 +673,7 @@ jj bookmark set work/my-feature -r @- && jj git push --remote origin -b work/my-
 | 模型配置与按部路由 | `ziyuan model list`、`ziyuan model --dept works <配置名>`、`ziyuan ceiling <官职> ...` |
 | 下诏 / 规划 / 续办 / 执行 | `ziyuan edict --plan "…"`、`ziyuan edict --from-plan <ID>`、`ziyuan edict --resume-failed <ID>`、`ziyuan run [--jobs N] [--watch]` |
 | 审阅 / 准奏 / 撤回 / 评定 | `ziyuan diff <ID>`、`ziyuan apply <ID> [--skip 2] [--commit]`、`ziyuan revert <ID>`、`ziyuan review <ID> accept` |
-| 译书导入 / 批量推演 / 整书质检 | `ziyuan text import`、`ziyuan text batch-preview\|batch-issue <项目>`、`ziyuan text qa-report <项目>`、`ziyuan text qa-ignore <项目> ...` |
+| 译书导入 / 批量推演 / 整书质检与审校报告 | `ziyuan text import`、`ziyuan text batch-preview\|batch-issue <项目>`、`ziyuan text qa-report <项目>`、`ziyuan text review-report <项目> [--format md\|csv] [--bom]`、`ziyuan text qa-ignore <项目> ...` |
 | 人工译稿 / 导出 | `ziyuan text human show\|save\|submit\|approve\|finalize <项目> <块>`、`ziyuan text export-finished <项目>` |
 | 启动 Web / TUI | `ziyuan serve [--port 8080] [--viewer]`、`ziyuan tui` |
 
@@ -696,7 +696,7 @@ jj bookmark set work/my-feature -r @- && jj git push --remote origin -b work/my-
 | `1`–`4` / `Tab` | 切换「诏令 / 百官 / 起居注 / 人工译稿」页签 |
 | `/` 与 `Esc` | 诏令列表即时关键词快筛与清除（纯视图态，不写事件簿） |
 | `B` / `M` | 打开译书项目概览（含 QA 汇总与四阶段度支） / 脉案自检环境诊断弹窗（`r` 刷新） |
-| `g` / `Q` / `b`（人工译稿页） | 当前段原文术语速查 / 整书确定性 QA 跳转列表 / 受控批量推演预览（`Tab` 切类型、`-`/`+` 调上限、`y` 凭指纹入队） |
+| `g` / `Q` / `b` / `v` / `i`（人工译稿页） | 原文术语速查 / 整书 QA 跳转列表 / 受控批量推演（`Tab` 切类型、`-`/`+` 调上限、`y` 凭指纹入队） / 译稿版本快照对比（`Tab` 切现行／草稿） / 跨章待查列表（`a` 新增、`d` 解决） |
 | `C` / `F` / `A` / `E` / `Z` | 失败诏令续办 / 并行写分办 / 追加 DAG 子诏令 / 调整 DAG 依赖 / 安全回滚已落盘改动 |
 | `r` / `w` / `x` / `X` / `R` | 执行待办 / 准奏落盘 / 刑部复勘 / 平反 / 查实录 |
 

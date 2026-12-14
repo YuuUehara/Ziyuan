@@ -569,6 +569,58 @@ pub(super) fn run_offline(
             }
             Ok(None)
         }
+        TranslationAction::ReviewReport {
+            project,
+            format,
+            bom,
+            output,
+        } => {
+            let root = std::env::current_dir()?;
+            let statuses = match ziyuan_app::Session::open(ziyuan_storage::EventLog::new(&root)) {
+                Ok(session) => Some(session.translation_status(&root, &project)?),
+                Err(ziyuan_app::AppError::NotFounded) => None,
+                Err(error) => return Err(error.into()),
+            };
+            if json && output.is_none() {
+                let report = translations.project_review_report(&project, statuses.as_deref())?;
+                print_json(serde_json::to_value(&report)?)?;
+                return Ok(None);
+            }
+            let body = if format == "csv" {
+                translations.render_review_report_csv(&project, statuses.as_deref(), bom)?
+            } else {
+                translations.render_review_report_markdown(&project, statuses.as_deref())?
+            };
+            if let Some(path) = output {
+                if path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err("输出路径不得包含 `..`".into());
+                }
+                if path.exists() {
+                    return Err(format!("输出文件已存在，拒绝覆盖：{}", path.display()).into());
+                }
+                std::fs::write(&path, body.as_bytes())?;
+                if json {
+                    print_json(serde_json::json!({
+                        "project": project,
+                        "format": format,
+                        "output": path.display().to_string(),
+                        "bytes": body.len(),
+                    }))?;
+                } else {
+                    println!(
+                        "已导出整书审校报告至 {}（{} 字节）",
+                        path.display(),
+                        body.len()
+                    );
+                }
+            } else {
+                print!("{body}");
+            }
+            Ok(None)
+        }
         TranslationAction::QaIgnoreList(project) => {
             let ignores = translations.qa_ignores(&project)?;
             if json {

@@ -4,7 +4,9 @@ import {
   BLOCK_ACTION_BLOCKED_BY,
   BLOCK_STATUS_TONE,
   buildTextParagraphNode,
+  filterProjectOutline,
   mountNewProjectDialog,
+  renderTextOutlineDom,
   renderTextWorkbenchDom,
   textStaleText,
 } from "./text-render.mjs";
@@ -169,4 +171,50 @@ test("text-render renders full workbench and validates new-project dialog", asyn
   await byId.get("text-new-project-form").trigger("submit");
   assert.equal(created?.id, "p2");
   assert.match(byId.get("text-status").textContent, /项目已建立/);
+});
+
+test("filterProjectOutline and renderTextOutlineDom filter chapters/blocks by title or status and retain current block", () => {
+  const outline = [
+    { chapter: "c0001", title: "雨夜开篇", blocks: ["c0001-b0001", "c0001-b0002"] },
+    { chapter: "c0002", title: "长亭别离", blocks: ["c0002-b0001"] },
+  ];
+  const byBlock = new Map([
+    ["c0001-b0001", { block: "c0001-b0001", label: "已定稿", state: { state: "finalized" } }],
+    ["c0001-b0002", { block: "c0001-b0002", label: "未译", state: { state: "idle" } }],
+    ["c0002-b0001", { block: "c0002-b0001", label: "待御览", state: { state: "awaiting_yulan" } }],
+  ]);
+  const fmt = (id) => id;
+
+  const byChapter = filterProjectOutline(outline, byBlock, {
+    query: "长亭",
+    currentBlockId: "c0001-b0001",
+    formatLocation: fmt,
+  });
+  assert.equal(byChapter.matchedBlocks, 1);
+  assert.equal(byChapter.chapters.length, 2); // c0001 retained because currentBlockId is inside it
+  assert.deepEqual(byChapter.chapters[0].blocks, ["c0001-b0001"]);
+  assert.deepEqual(byChapter.chapters[1].blocks, ["c0002-b0001"]);
+
+  const byStatus = filterProjectOutline(outline, byBlock, {
+    query: "未译",
+    currentBlockId: "c0001-b0002",
+    formatLocation: fmt,
+  });
+  assert.equal(byStatus.matchedBlocks, 1);
+  assert.equal(byStatus.chapters.length, 1);
+  assert.deepEqual(byStatus.chapters[0].blocks, ["c0001-b0002"]);
+
+  const { doc, byId } = makeFakeDom();
+  renderTextOutlineDom({
+    doc,
+    $: (id) => byId.get(id),
+    project: { outline, statuses: [...byBlock.values()] },
+    blockId: "c0001-b0001",
+    outlineFilter: "不存在的关键词",
+    listLength: 1,
+    formatLocation: fmt,
+  });
+  const text = collectText(byId.get("text-outline"));
+  assert.match(text, /未找到匹配的章节或译稿组/);
+  assert.match(text, /c0001-b0001/);
 });

@@ -119,6 +119,21 @@ pub(crate) enum Modal {
     Help {
         scroll: u16,
     },
+    /// 当前块版本快照列表与逐段差异对比（`4 人工译稿` 按 `v` 打开，纯只读）。
+    BlockVersions {
+        project: String,
+        block: String,
+        versions: Vec<ziyuan_app::translation::VersionInfo>,
+        selected: usize,
+        diff_title: Option<String>,
+        diff_lines: Vec<String>,
+    },
+    /// 当前项目跨章待查列表与快速登记／解决（`4 人工译稿` 按 `i` 打开）。
+    CrossIssues {
+        project: String,
+        issues: Vec<ziyuan_app::translation::IssueView>,
+        selected: usize,
+    },
 }
 
 #[derive(Clone)]
@@ -152,6 +167,8 @@ pub(crate) enum InputKind {
     Rename(AgentId),
     /// 人工译稿的当前段。原文不改，标记在文字变化后清除。
     HumanEdit,
+    /// 在当前人工译稿段落登记一条跨章待查。
+    HumanIssueAdd,
     /// 运行中向已分办原诏令追加子诏令。
     DagAdd(TaskId),
     /// 运行中修改待办子诏令的前置依赖。

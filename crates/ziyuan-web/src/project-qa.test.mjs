@@ -5,6 +5,7 @@ import {
   qaCodeLabel,
   buildProjectQaSummaryChips,
   filterProjectQaIssues,
+  downloadProjectReviewReport,
   renderProjectQaDashboard,
   createProjectQaController,
   createQaNavigator,
@@ -318,4 +319,84 @@ test("createQaNavigator steps prev/next cyclically, ignores current item, and cl
   await nav.ignoreCurrent();
   assert.equal(nav.isActive(), false);
   assert.equal(host.hidden, true);
+});
+
+test("downloadProjectReviewReport fetches md/csv with optional BOM and triggers browser download", async () => {
+  const clicked = [];
+  const doc = {
+    createElement(tag) {
+      return {
+        tag,
+        href: "",
+        download: "",
+        click() { clicked.push({ href: this.href, download: this.download }); },
+        remove() {},
+      };
+    },
+    body: { appendChild() {} },
+  };
+  const statusEl = { textContent: "" };
+  const toasts = [];
+  const requested = [];
+  const urlApi = {
+    createObjectURL: () => "blob:review-1",
+    revokeObjectURL: () => {},
+  };
+
+  const noProj = await downloadProjectReviewReport({
+    doc,
+    fetchFn: async () => { throw new Error("should not call"); },
+    urlApi,
+    projectId: "",
+    statusEl,
+  });
+  assert.equal(noProj, false);
+  assert.match(statusEl.textContent, /请先选择项目/);
+
+  const okCsv = await downloadProjectReviewReport({
+    doc,
+    fetchFn: async (path) => {
+      requested.push(path);
+      return { ok: true, status: 200, blob: async () => ({ size: 12 }) };
+    },
+    urlApi,
+    projectId: "proj-1",
+    format: "csv",
+    bom: true,
+    statusEl,
+    toast: (msg, err) => toasts.push([msg, !!err]),
+  });
+  assert.equal(okCsv, true);
+  assert.equal(requested[0], "api/text/proj-1/review-report?format=csv&bom=1");
+  assert.equal(clicked[0].download, "ziyuan-review-report-proj-1.csv");
+  assert.equal(toasts[0][1], false);
+
+  const okMd = await downloadProjectReviewReport({
+    doc,
+    fetchFn: async (path) => {
+      requested.push(path);
+      return { ok: true, status: 200, blob: async () => ({ size: 20 }) };
+    },
+    urlApi,
+    projectId: "proj-1",
+    format: "md",
+    bom: false,
+    statusEl,
+  });
+  assert.equal(okMd, true);
+  assert.equal(requested[1], "api/text/proj-1/review-report?format=md");
+  assert.equal(clicked[1].download, "ziyuan-review-report-proj-1.md");
+
+  const fail = await downloadProjectReviewReport({
+    doc,
+    fetchFn: async () => ({ ok: false, status: 400, json: async () => ({ error: "bad format" }) }),
+    urlApi,
+    projectId: "proj-1",
+    format: "md",
+    statusEl,
+    toast: (msg, err) => toasts.push([msg, !!err]),
+  });
+  assert.equal(fail, false);
+  assert.match(statusEl.textContent, /bad format/);
+  assert.equal(toasts.at(-1)[1], true);
 });

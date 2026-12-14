@@ -1813,3 +1813,72 @@ fn help_modal_opens_on_any_tab_scrolls_and_closes() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn human_tab_version_diff_and_cross_chapter_issues_modals() {
+    let (mut app, _rx, root) = temp_app("human-versions-issues");
+    let tp = ziyuan_app::text_project::TextProjects::new(&root);
+    let meta = tp
+        .create(ziyuan_app::text_project::NewProject {
+            title: "版本与待查".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: ziyuan_app::text_project::Provenance {
+                source: "local".into(),
+                rights: "owned".into(),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let ch1 = root.join("ch1.txt");
+    std::fs::write(&ch1, "第一段原文。\n\n第二段原文。\n").unwrap();
+    let _proj = tp.import(&meta.id, &[ch1]).unwrap();
+
+    // 切到 4 人工译稿，改当前段并保存两次产生草稿快照。
+    press(&mut app, "4");
+    app.set_human_paragraph("第一版译文。".into());
+    app.save_human();
+    app.set_human_paragraph("第二版修改译文。".into());
+    app.save_human();
+
+    // 按 v 打开版本快照对比弹窗，切换到较旧快照后可见增删差异。
+    press(&mut app, "v");
+    assert!(matches!(app.modal, Some(Modal::BlockVersions { .. })));
+    press(&mut app, "j");
+    let ver_scr = screen_at(&app, 120, 32);
+    assert!(ver_scr.contains("译稿版本对比"), "{ver_scr}");
+    assert!(
+        ver_scr.contains("第一版译文") || ver_scr.contains("第二版修改译文"),
+        "{ver_scr}"
+    );
+    press(&mut app, "q");
+    assert!(app.modal.is_none());
+
+    // 按 i 打开跨章待查，按 a 登记一条待查并按 x 标为已解决。
+    press(&mut app, "i");
+    assert!(matches!(app.modal, Some(Modal::CrossIssues { .. })));
+    press(&mut app, "a");
+    assert!(matches!(
+        app.modal,
+        Some(Modal::Input {
+            kind: InputKind::HumanIssueAdd,
+            ..
+        })
+    ));
+    if let Some(Modal::Input { text, .. }) = &mut app.modal {
+        *text = "核对第一段称呼".into();
+    }
+    app.submit_input();
+    assert!(matches!(app.modal, Some(Modal::CrossIssues { .. })));
+    let issue_scr = screen_at(&app, 120, 32);
+    assert!(issue_scr.contains("核对第一段称呼"), "{issue_scr}");
+    assert!(issue_scr.contains("待核查"), "{issue_scr}");
+
+    press(&mut app, "x");
+    let resolved_scr = screen_at(&app, 120, 32);
+    assert!(resolved_scr.contains("已解决"), "{resolved_scr}");
+    press(&mut app, "q");
+    assert!(app.modal.is_none());
+
+    let _ = std::fs::remove_dir_all(root);
+}

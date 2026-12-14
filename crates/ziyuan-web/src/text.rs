@@ -23,7 +23,7 @@ pub(crate) use memory_refs::{
 };
 pub(crate) use qa_verify::{
     batch_issue, batch_preview, evidence_add, qa, qa_ignore_update, qa_ignores, qa_report,
-    tm_suggest, usage, verification, verification_associations, verification_record,
+    review_report, tm_suggest, usage, verification, verification_associations, verification_record,
 };
 
 use axum::Json;

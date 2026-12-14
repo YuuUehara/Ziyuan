@@ -173,8 +173,10 @@ pub(crate) fn parse(args: Vec<String>) -> Result<TextAction, Box<dyn Error>> {
         }
         "translate" | "review" | "revise" | "zhupi" | "finalize" | "reopen" | "context"
         | "status" | "resume" | "batch-preview" | "batch-issue" | "references" | "qa"
-        | "qa-report" | "qa-ignore" | "termbase" | "concordance" | "tm" | "comment" | "compare"
-        | "version" => TextAction::Translation(crate::translation_commands::parse(&args)?),
+        | "qa-report" | "review-report" | "qa-ignore" | "termbase" | "concordance" | "tm"
+        | "comment" | "compare" | "version" => {
+            TextAction::Translation(crate::translation_commands::parse(&args)?)
+        }
         other => {
             return Err(
                 format!("未知的 text 子命令：{other}。运行 ziyuan text help 查看用法").into(),

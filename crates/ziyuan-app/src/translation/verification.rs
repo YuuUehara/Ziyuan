@@ -85,10 +85,12 @@ pub struct SemanticCheck {
 
 mod qa;
 mod qa_rules;
+mod review_report;
 #[cfg(test)]
 mod tests;
 
 pub use qa::*;
+pub use review_report::{LengthRatioAnomaly, ProjectReviewReport, ReviewReportIssue};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

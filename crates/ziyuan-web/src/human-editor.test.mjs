@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { HumanDraft, draftStats, previewHtml, chapterProgress, summarizeParagraphIds, mountHumanEditor } from "./human-editor.mjs";
+import { HumanDraft, computeLengthRatioWarning, draftStats, previewHtml, chapterProgress, summarizeParagraphIds, mountHumanEditor } from "./human-editor.mjs";
 
 const source = [{ id: "p1", text: "原文" }];
 const remote = (revision = null, text = "") => ({
@@ -52,8 +52,12 @@ test("page imports the actual editor, uses a persistent host and retains API con
   assert.match(importExport,/data-import-remove="/);
   assert.match(html,/id="text-project-qa"/);
   assert.match(html,/id="project-qa-run"/);
+  assert.match(html,/id="project-review-report-md"/);
+  assert.match(html,/id="project-review-report-csv"/);
+  assert.match(html,/id="text-outline-filter"/);
   assert.match(textCtrl,/enableTmSuggest:\s*true/);
   assert.match(css,/\.human-tm-suggest\s*\{/);
+  assert.match(css,/\.human-ratio-warn\s*\{/);
   assert.match(css,/\.vdiff-inline\s*\{/);
 });
 test("whole draft limits include readings and every paragraph", () => {
@@ -771,4 +775,21 @@ test("quick-approve and quick-finalize run server workflow sequentially and guar
   for (const fn of root.listeners.get("click") || []) await fn({ target: quickFin });
   assert.deepEqual(calls, ["draft", "submit", "approve", "finalize"]);
   assert.match(root.querySelector(".human-message").textContent, /已一键完成保存、送审、准奏与人工御览定稿/);
+});
+
+test("computeLengthRatioWarning emits non-blocking soft warnings for extreme target/source length ratios", () => {
+  const longSrc = "春眠不觉晓处处闻啼鸟夜来风雨声花落知多少"; // 20 chars
+  assert.equal(computeLengthRatioWarning("短句原文", "译"), null);
+  assert.equal(computeLengthRatioWarning(longSrc, ""), null);
+  assert.equal(computeLengthRatioWarning(longSrc, "春眠不觉晓，处处闻啼鸟，夜来风雨声，花落知多少。"), null);
+
+  const shortWarn = computeLengthRatioWarning(longSrc, "春晓");
+  assert.equal(shortWarn?.kind, "short");
+  assert.match(shortWarn?.label || "", /字数偏短/);
+  assert.match(shortWarn?.label || "", /不阻止保存/);
+
+  const longWarn = computeLengthRatioWarning(longSrc, "春".repeat(90));
+  assert.equal(longWarn?.kind, "long");
+  assert.match(longWarn?.label || "", /字数偏长/);
+  assert.match(longWarn?.label || "", /不阻止保存/);
 });

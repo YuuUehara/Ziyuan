@@ -29,6 +29,7 @@ export function mountTextController({
   let textError = null;
   let textBusy = false;
   let textLoaded = false;
+  let textOutlineFilter = "";
 
   let translationWorkspace = null;
   let translationRoutes = null;
@@ -292,8 +293,22 @@ export function mountTextController({
     else if (context) loadHumanEditor();
   }
 
+  function confirmLeaveDirtyDraft(targetDesc, scope = "block") {
+    const dirty =
+      scope === "project"
+        ? !!humanEditor?.hasDirty?.()
+        : !!(humanEditor?.hasActiveDirty ? humanEditor.hasActiveDirty() : humanEditor?.hasDirty?.());
+    if (!dirty) return true;
+    return !!confirmAction(
+      `当前译稿尚有未保存改动（页面暂存不会自动落盘）。确定${targetDesc}吗？`,
+    );
+  }
+
   async function navigateToParagraph(anchor) {
     if (!anchor) return;
+    if (anchor.block && anchor.block !== textBlockId) {
+      if (!confirmLeaveDirtyDraft("跳转到其他译稿组", "block")) return;
+    }
     selectWorkspaceTab("draft");
     if (anchor.block && anchor.block !== textBlockId) {
       textBlockId = anchor.block;
@@ -438,13 +453,15 @@ export function mountTextController({
   }
 
   function selectTextBlock(block) {
-    if (!block || block === textBlockId) return;
+    if (!block || block === textBlockId) return false;
+    if (!confirmLeaveDirtyDraft("切换译稿组", "block")) return false;
     textBlockId = block;
     invalidateReferences(true);
     $("materials-proposals")?.replaceChildren();
     textPicked = null;
     win.history.replaceState(null, "", textHash());
     loadTextBlock();
+    return true;
   }
 
   function textScrollers() {
@@ -550,6 +567,7 @@ export function mountTextController({
       block: textBlock,
       picked: textPicked,
       error: textError,
+      outlineFilter: textOutlineFilter,
       formatLocation: (id, local) => textLocation(id, local),
       getZhupiSaved: (id) => textZhupiSaved(id),
       getZhupiValue: (id) => textZhupiValue(id),
@@ -692,8 +710,16 @@ export function mountTextController({
       }
     });
     $("text-project")?.addEventListener("change", (event) => {
-      textProjectId = event.target.value || null;
+      const nextId = event.target.value || null;
+      if (nextId === textProjectId) return;
+      if (!confirmLeaveDirtyDraft("切换项目", "project")) {
+        event.target.value = textProjectId || "";
+        return;
+      }
+      textProjectId = nextId;
       textBlockId = null;
+      textOutlineFilter = "";
+      if ($("text-outline-filter")) $("text-outline-filter").value = "";
       invalidateReferences(true);
       textPicked = null;
       win.history.replaceState(null, "", textHash());
@@ -729,6 +755,22 @@ export function mountTextController({
       if (event.target.id === "text-zhupi-input") {
         textDrafts[textDraftKey($("text-zhupi-para").value)] = event.target.value;
         textDraftSave();
+      } else if (event.target.id === "text-outline-filter") {
+        textOutlineFilter = event.target.value || "";
+        const renderMod = getRenderMod();
+        if (renderMod?.renderTextOutlineDom) {
+          renderMod.renderTextOutlineDom({
+            doc,
+            $,
+            project: textProject,
+            blockId: textBlockId,
+            outlineFilter: textOutlineFilter,
+            listLength: (textProjects || []).length,
+            formatLocation: (id, local) => textLocation(id, local),
+          });
+        } else {
+          renderText();
+        }
       }
     });
     $("text-card")?.addEventListener("change", (event) => {

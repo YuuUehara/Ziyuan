@@ -44,6 +44,32 @@ export function summarizeParagraphIds(ids) {
   return parts.length > 6 ? `${parts.slice(0, 6).join("、")} 等共 ${ids.length} 段` : parts.join("、");
 }
 
+export function computeLengthRatioWarning(sourceText, targetText) {
+  const srcChars = graphemes(String(sourceText || "").replace(/\s+/g, "")).length;
+  const tgtChars = graphemes(String(targetText || "").replace(/\s+/g, "")).length;
+  if (srcChars < 15 || tgtChars === 0) return null;
+  const ratio = tgtChars / srcChars;
+  if (ratio < 0.25) {
+    return {
+      kind: "short",
+      ratio,
+      sourceChars: srcChars,
+      targetChars: tgtChars,
+      label: `字数偏短（译/原 ${ratio.toFixed(2)}× · ${tgtChars}/${srcChars} 字，仅软提示，不阻止保存）`,
+    };
+  }
+  if (ratio > 4.0) {
+    return {
+      kind: "long",
+      ratio,
+      sourceChars: srcChars,
+      targetChars: tgtChars,
+      label: `字数偏长（译/原 ${ratio.toFixed(2)}× · ${tgtChars}/${srcChars} 字，仅软提示，不阻止保存）`,
+    };
+  }
+  return null;
+}
+
 export function draftStats(paragraphs) {
   let bytes=0, marks=0, body=0, reading=0;
   const problems=[];
@@ -304,6 +330,12 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
     entry.rows.forEach((row,i)=>{
       const p=d.paragraphs[i];
       if(!p) return;
+      if(row.ratioWarn) {
+        const srcText=d.source.find(s=>s.id===p.id)?.text||"";
+        const warn=computeLengthRatioWarning(srcText,p.text);
+        row.ratioWarn.textContent=warn?warn.label:"";
+        row.ratioWarn.hidden=!warn;
+      }
       const hasMarks=p.marks.length>0;
       row.preview.hidden=!hasMarks;
       row.tableWrap.hidden=!hasMarks;
@@ -432,8 +464,9 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
       const section=host.ownerDocument.createElement("section"); section.className="human-paragraph";
       section.dataset.humanPara=p.id;
       const rawSource = entry.draft.source.find(s=>s.id===p.id)?.text||"（原文已变，请核对段落）";
-      section.innerHTML=`<h4 title="内部编号：${escape(p.id)}">${escape(textLocation(p.id))}</h4><div class="human-bilingual"><div class="human-source-col"><b>原文</b><p class="text-para">${escape(rawSource)}</p><div class="source-gloss-popover" aria-label="专名速查" hidden></div></div><div class="human-target-col"><label>人工译文<textarea aria-label="${escape(textLocation(p.id))} 人工译文"></textarea></label></div><div class="human-target-extras"><div class="actions human-mark-tools"></div><div class="human-tm-suggest" aria-label="译文记忆参考（只读）" hidden></div></div></div><p class="human-preview text-para" aria-label="标记预览"></p><div class="table-wrap"><table aria-label="标记结构表"></table></div>`;
+      section.innerHTML=`<h4 title="内部编号：${escape(p.id)}">${escape(textLocation(p.id))}</h4><div class="human-bilingual"><div class="human-source-col"><b>原文</b><p class="text-para">${escape(rawSource)}</p><div class="source-gloss-popover" aria-label="专名速查" hidden></div></div><div class="human-target-col"><label>人工译文<textarea aria-label="${escape(textLocation(p.id))} 人工译文"></textarea></label></div><div class="human-target-extras"><p class="human-ratio-warn" role="note" hidden></p><div class="actions human-mark-tools"></div><div class="human-tm-suggest" aria-label="译文记忆参考（只读）" hidden></div></div></div><p class="human-preview text-para" aria-label="标记预览"></p><div class="table-wrap"><table aria-label="标记结构表"></table></div>`;
       const textarea=section.querySelector("textarea"), tools=section.querySelector(".human-mark-tools");
+      const ratioWarn=section.querySelector(".human-ratio-warn");
       const tmBox=section.querySelector(".human-tm-suggest");
       const glossPopover=section.querySelector(".source-gloss-popover");
       for(const [kind,label] of Object.entries(KIND_LABELS)) {
@@ -467,7 +500,7 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
         const b=event.target.closest("[data-remove]"); if(!b) return;
         entry.draft.remove(i,Number(b.dataset.remove)); details(entry);
       });
-      const row={id:p.id,section,textarea,tmBox,glossPopover,source:section.querySelector(".text-para"),preview:section.querySelector(".human-preview"),tableWrap:section.querySelector(".table-wrap"),table:section.querySelector("table")};
+      const row={id:p.id,section,textarea,ratioWarn,tmBox,glossPopover,source:section.querySelector(".text-para"),preview:section.querySelector(".human-preview"),tableWrap:section.querySelector(".table-wrap"),table:section.querySelector("table")};
       renderRowSource(entry,row,i,rawSource);
       textarea.addEventListener("focus",()=>{ requestTmSuggestions(entry,row); });
       entry.rows.push(row);
@@ -646,5 +679,10 @@ export function mountHumanEditor(host,{api,isViewer,onNext,onChanged,onSuggestTm
     row.textarea?.focus?.();
     return true;
   }
-  return {update,focusParagraph,hasDirty:()=>[...entries.values()].some(e=>e.draft.dirty||e.draft.composing)};
+  return {
+    update,
+    focusParagraph,
+    hasDirty:()=>[...entries.values()].some(e=>e.draft.dirty||e.draft.composing),
+    hasActiveDirty:()=>!!(active&&(active.draft.dirty||active.draft.composing)),
+  };
 }
