@@ -735,3 +735,40 @@ fn batch_read_files_and_rank_code_respect_scope_staged_and_gitignore() {
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn write_file_advises_replace_text_only_when_overwriting_large_existing_files() {
+    let dir = workspace("large-overwrite-hint");
+    let root = dir.join("project");
+    let big_body: String = (1..=90).map(|i| format!("let v{i} = {i};\n")).collect();
+    fs::write(root.join("src/big.rs"), &big_body).unwrap();
+
+    let s = seal(&[Capability::ReadFile, Capability::WriteFile], &["src"]);
+    let write = tool(&root, &s, "write_file");
+
+    let small_out = write
+        .execute(r#"{"path":"src/main.rs","content":"fn main() {}\n"}"#)
+        .unwrap();
+    assert!(
+        !small_out.contains("replace_text"),
+        "小文件覆写不应附大文件提示：{small_out}"
+    );
+
+    let new_out = write
+        .execute(r#"{"path":"src/new_file.rs","content":"fn added() {}\n"}"#)
+        .unwrap();
+    assert!(
+        !new_out.contains("replace_text"),
+        "新建文件不应附大文件提示：{new_out}"
+    );
+
+    let big_out = write
+        .execute(r#"{"path":"src/big.rs","content":"fn replaced() {}\n"}"#)
+        .unwrap();
+    assert!(
+        big_out.contains("原文件共 90 行") && big_out.contains("replace_text"),
+        "大文件整篇覆写应附温和提示：{big_out}"
+    );
+
+    fs::remove_dir_all(dir).unwrap();
+}

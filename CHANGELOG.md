@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.57.0 — 2026-12-14
+
+- **工部编程 Agent 闭环稳健性进阶与离线多轮回归评测（不堆新工具，零新增事件与玉玺代码）**：
+  - **`run_tests` 失败自动建议白名单定向过滤词（[failures.rs](crates/ziyuan-runtime/src/tools/failures.rs) + [exec.rs](crates/ziyuan-runtime/src/tools/exec.rs)）**：当 `cargo test`、`cargo nextest`、`pytest`、`go test`、`node --test` 或 `jest`/`vitest` 测试未通过且当前基命令支持 `run_tests(filter)` 时，自动从失败测试名规范化抽取最多 5 个可复用过滤词（如剥离 `nextest` crate 前缀与 `pytest` 参数化 `[...]`），逐项经与 `build_filtered_test_command` 完全同源的 fail-closed 白名单终审后附于 `〔失败测试〕` 末尾（`〔建议定向复测〕`），不支持 `filter` 的组合预设或含非法字符的失败名绝不输出建议。
+  - **长对话二阶段压缩保留「工作现场账本」（[compaction.rs](crates/ziyuan-runtime/src/agent_loop/compaction.rs)）**：`compact_turns` 的折叠摘要新增「工作现场账本（当前仍在暂存区）」集合（准确反映 `write_file`/`replace_text`/`delete_file`/`rename_file` 入账与 `revert_staged` 撤销出账），并在折叠 `run_tests` 记录时同步保留 `filter` 参数、失败测试名与定向复测建议，避免超长会话压缩后遗忘已改文件或反复盲测。
+  - **`write_file` 大文件全量覆写温和防误覆提示（[edit.rs](crates/ziyuan-runtime/src/tools/edit.rs)）**：整篇覆写已有 ≥ 80 行文本文件时，在暂存回执末尾附温和提醒建议局部修改优先使用 `replace_text`（不改变新建、小文件与 `FileChange` 语义）。
+  - **离线确定性编程 Agent 多轮回归评测示例（[agent_eval.rs](crates/ziyuan-runtime/examples/agent_eval.rs)）**：新增 `cargo run -p ziyuan-runtime --example agent_eval --locked`，零联网、零密钥以脚本化模拟模型跑通真实 `agent_loop::run` + `sealed_tools` + `compact_turns` 全链路（`rank_code` → `read_symbol` → 同纪元只读去重命中 → `replace_text` 写后缓存失效重读 → `staged_diff(stat_only)` → 长对话压缩工作现场账本保真），输出结构化 JSON 评测报告。
+- 登记次版本 `1.57.0`（序号 96，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [使用指南](docs/guide.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.57.0 验收记录](docs/acceptance/1.57.0.md)。
+
 ## 1.56.0 — 2026-12-14
 
 - **主文档总账校准、TUI「紫禁城」全快捷键速查弹窗（`?`）与 Web 前端剩余大模块收尾（零新增事件与玉玺代码）**：

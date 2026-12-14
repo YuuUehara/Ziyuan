@@ -138,13 +138,14 @@ impl RunTests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let copy = base.join("project");
-        let result = self.run_in_copy(command, mode, &base, &copy, cancel);
+        let result = self.run_in_copy(base_command, command, mode, &base, &copy, cancel);
         let _ = fs::remove_dir_all(&base);
         result
     }
 
     fn run_in_copy(
         &self,
+        base_command: &str,
         command: &str,
         mode: crate::haoshe::Mode,
         base: &Path,
@@ -203,7 +204,7 @@ impl RunTests {
         );
         if !run.passed
             && let Some(scan) = run.failure_scan.as_deref()
-            && let Some(failures) = failures::failure_note(scan)
+            && let Some(failures) = failures::failure_note_with_filters(scan, base_command)
         {
             report.push('\n');
             report.push_str(&failures);

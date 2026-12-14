@@ -10,23 +10,100 @@ mod tests;
 
 /// 单次附在测试结果里的失败条数上限。
 pub(super) const MAX_FAILURES: usize = 8;
+/// 单次附在失败摘录里的建议定向复测过滤词上限。
+const MAX_SUGGESTED_FILTERS: usize = 5;
 /// 每条断言摘录的字数上限。
 const MAX_EXCERPT_CHARS: usize = 400;
 /// 每条摘录最多保留的行数。
 const MAX_EXCERPT_LINES: usize = 8;
 
 /// 测试命令未通过时的失败名单与断言摘录。不是已知测试框架输出时为 `None`。
+#[cfg(test)]
 pub(super) fn failure_note(log: &str) -> Option<String> {
-    cargo_nextest_failure_note(log)
-        .or_else(|| cargo_failure_note(log))
-        .or_else(|| pytest_failure_note(log))
-        .or_else(|| node_test_failure_note(log))
-        .or_else(|| go_test_failure_note(log))
-        .or_else(|| jest_vitest_failure_note(log))
+    extract_failure_items(log)
+        .and_then(|items| format_failures(&items, None))
         .or_else(|| diagnostics::compiler_diagnostic_note(log))
 }
 
-fn format_failures(items: &[(String, Option<String>)]) -> Option<String> {
+/// 在 [`failure_note`] 基础上，若 `base_command` 支持 `run_tests(filter)`，
+/// 从失败测试名中抽取经与 `build_filtered_test_command` 同源白名单校验的建议过滤词。
+pub(super) fn failure_note_with_filters(log: &str, base_command: &str) -> Option<String> {
+    if let Some(items) = extract_failure_items(log) {
+        return format_failures(&items, Some(base_command));
+    }
+    diagnostics::compiler_diagnostic_note(log)
+}
+
+fn extract_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
+    cargo_nextest_failure_items(log)
+        .or_else(|| cargo_failure_items(log))
+        .or_else(|| pytest_failure_items(log))
+        .or_else(|| node_test_failure_items(log))
+        .or_else(|| go_test_failure_items(log))
+        .or_else(|| jest_vitest_failure_items(log))
+}
+
+/// 从失败测试显示名规范化出一个可供 `run_tests(filter)` 复用的候选词（再经白名单终审）。
+fn candidate_filter_from_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // pytest 参数化节点 `tests/test_a.py::test_x[case-1]` 去掉 `[...]`，保留可安全传入的节点名。
+    let without_param = match trimmed.split_once('[') {
+        Some((head, _)) if !head.is_empty() => head.trim(),
+        _ => trimmed,
+    };
+    // cargo nextest 格式 `<crate::bin> <module::test_fn>`：取末尾测试路径。
+    let direct = if without_param.contains(' ') {
+        let last = without_param.split_whitespace().last().unwrap_or("");
+        if last.contains("::") || last.starts_with("test_") || last.ends_with(".mjs") {
+            last
+        } else {
+            // 自然语言测试标题（如 node --test / jest）：提取最长的 ASCII 标识符（至少 4 字符）。
+            without_param
+                .split(|c: char| {
+                    !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':'))
+                })
+                .filter(|tok| {
+                    tok.len() >= 4
+                        && !tok.starts_with('-')
+                        && !tok.contains("..")
+                        && tok.bytes().any(|b| b.is_ascii_alphabetic())
+                })
+                .max_by_key(|tok| tok.len())
+                .unwrap_or("")
+        }
+    } else {
+        without_param
+    };
+    let cand = direct.trim_matches(|c: char| matches!(c, '.' | ':' | '/'));
+    (!cand.is_empty()).then(|| cand.to_owned())
+}
+
+fn suggest_filters(items: &[(String, Option<String>)], base_command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, _) in items {
+        let Some(cand) = candidate_filter_from_name(name) else {
+            continue;
+        };
+        if super::exec::build_filtered_test_command(base_command, Some(&cand)).is_ok()
+            && seen.insert(cand.clone())
+        {
+            out.push(cand);
+            if out.len() >= MAX_SUGGESTED_FILTERS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn format_failures(
+    items: &[(String, Option<String>)],
+    base_command: Option<&str>,
+) -> Option<String> {
     if items.is_empty() {
         return None;
     }
@@ -42,6 +119,15 @@ fn format_failures(items: &[(String, Option<String>)]) -> Option<String> {
     }
     if items.len() > shown {
         out.push_str(&format!("（其余 {} 个失败未列出）\n", items.len() - shown));
+    }
+    if let Some(cmd) = base_command {
+        let filters = suggest_filters(items, cmd);
+        if !filters.is_empty() {
+            out.push_str(&format!(
+                "〔建议定向复测〕可传 run_tests(filter=\"...\") 快速复测：{}\n",
+                filters.join("、")
+            ));
+        }
     }
     Some(out)
 }
@@ -80,7 +166,7 @@ fn parse_nextest_fail_line(line: &str) -> Option<String> {
     Some(test_id.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-fn cargo_nextest_failure_note(log: &str) -> Option<String> {
+fn cargo_nextest_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     let has_marker = log.contains("Summary [")
         || log.contains("--- STDERR:")
         || log.contains("--- STDOUT:")
@@ -108,7 +194,7 @@ fn cargo_nextest_failure_note(log: &str) -> Option<String> {
             (name, excerpt)
         })
         .collect();
-    format_failures(&items)
+    Some(items)
 }
 
 fn nextest_excerpt_for(log: &str, name: &str) -> Option<String> {
@@ -146,7 +232,7 @@ fn nextest_excerpt_for(log: &str, name: &str) -> Option<String> {
 // ---------- cargo test ----------
 
 /// cargo test 未通过时的失败名单与断言摘录。不是这种输出时为 `None`。
-fn cargo_failure_note(log: &str) -> Option<String> {
+fn cargo_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     if !log.contains("test result: FAILED") {
         return None;
     }
@@ -161,7 +247,7 @@ fn cargo_failure_note(log: &str) -> Option<String> {
             (name, excerpt)
         })
         .collect();
-    format_failures(&items)
+    Some(items)
 }
 
 /// 取最后一块「failures:」下面缩进的测试名。前面那块通常是各测试的 stdout，不是名单。
@@ -244,7 +330,7 @@ fn cargo_excerpt_for(log: &str, name: &str) -> Option<String> {
 
 // ---------- pytest ----------
 
-fn pytest_failure_note(log: &str) -> Option<String> {
+fn pytest_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     // 须见到 pytest 的 summary 或 FAILURES 标头，避免把随意一行 `FAILED foo` 误认作 pytest。
     let has_marker = log.contains("short test summary info")
         || log.contains("= FAILURES =")
@@ -299,7 +385,7 @@ fn pytest_failure_note(log: &str) -> Option<String> {
         }
     }
 
-    format_failures(&items)
+    (!items.is_empty()).then_some(items)
 }
 
 fn parse_pytest_section_header(trimmed: &str) -> Option<&str> {
@@ -337,7 +423,7 @@ fn pytest_excerpt_for(log: &str, node: &str) -> Option<String> {
 
 // ---------- node --test ----------
 
-fn node_test_failure_note(log: &str) -> Option<String> {
+fn node_test_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     let is_node_spec = log.contains("✖ failing tests:")
         || log.contains("ℹ fail ")
         || (log.contains("# fail ") && log.contains("TAP version"));
@@ -419,7 +505,7 @@ fn node_test_failure_note(log: &str) -> Option<String> {
         }
     }
 
-    format_failures(&items)
+    (!items.is_empty()).then_some(items)
 }
 
 fn strip_trailing_duration(s: &str) -> &str {
@@ -434,7 +520,7 @@ fn strip_trailing_duration(s: &str) -> &str {
 
 // ---------- go test ----------
 
-fn go_test_failure_note(log: &str) -> Option<String> {
+fn go_test_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     if !log.contains("--- FAIL: ") {
         return None;
     }
@@ -471,12 +557,12 @@ fn go_test_failure_note(log: &str) -> Option<String> {
         }
         i += 1;
     }
-    format_failures(&items)
+    (!items.is_empty()).then_some(items)
 }
 
 // ---------- jest / vitest ----------
 
-fn jest_vitest_failure_note(log: &str) -> Option<String> {
+fn jest_vitest_failure_items(log: &str) -> Option<Vec<(String, Option<String>)>> {
     let has_jest_vitest =
         log.contains("FAIL ") && (log.contains("● ") || log.contains("AssertionError"));
     if !has_jest_vitest {
@@ -533,5 +619,5 @@ fn jest_vitest_failure_note(log: &str) -> Option<String> {
         }
         i += 1;
     }
-    format_failures(&items)
+    (!items.is_empty()).then_some(items)
 }

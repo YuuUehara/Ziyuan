@@ -263,7 +263,7 @@ pub(super) fn build_turn_digest(
     previous_digest: Option<&str>,
     nonce: &str,
 ) -> String {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
 
     let mut outputs: HashMap<&str, String> = HashMap::new();
     for msg in slice {
@@ -275,6 +275,7 @@ pub(super) fn build_turn_digest(
 
     let mut total_calls = 0usize;
     let mut edits: BTreeMap<String, String> = BTreeMap::new();
+    let mut active_staged: BTreeSet<String> = BTreeSet::new();
     let mut tests: Vec<String> = Vec::new();
     let mut explorations: Vec<String> = Vec::new();
 
@@ -299,6 +300,7 @@ pub(super) fn build_turn_digest(
                 let status = if is_err {
                     format!("{name} 失败（{}）", clip_chars(&summary_line, 80))
                 } else {
+                    active_staged.insert(path.clone());
                     format!("{name} 已暂存")
                 };
                 edits.insert(path, status);
@@ -310,6 +312,8 @@ pub(super) fn build_turn_digest(
                 let status = if is_err {
                     format!("rename_file 失败（{}）", clip_chars(&summary_line, 80))
                 } else {
+                    active_staged.insert(from.to_owned());
+                    active_staged.insert(to.to_owned());
                     "rename_file 已暂存".to_owned()
                 };
                 edits.insert(key, status);
@@ -322,12 +326,14 @@ pub(super) fn build_turn_digest(
                         format!("revert_staged 失败（{}）", clip_chars(&summary_line, 80)),
                     );
                 } else if args["all"] == Value::Bool(true) {
+                    active_staged.clear();
                     edits.clear();
                     edits.insert(
                         "（全部暂存）".to_owned(),
                         "revert_staged 已清空全部暂存，恢复磁盘原状".to_owned(),
                     );
                 } else if let Some(path) = args["path"].as_str() {
+                    active_staged.remove(path);
                     edits.insert(
                         path.to_owned(),
                         "revert_staged 已撤销暂存（恢复磁盘原状）".to_owned(),
@@ -342,18 +348,54 @@ pub(super) fn build_turn_digest(
                 }
             }
             "run_tests" => {
-                let preset = args["preset"]
-                    .as_str()
-                    .map(|p| format!("[{p}] "))
-                    .unwrap_or_default();
+                let mut tag = String::new();
+                if let Some(p) = args["preset"].as_str() {
+                    tag.push_str(&format!("[{p}] "));
+                }
+                if let Some(f) = args["filter"].as_str() {
+                    tag.push_str(&format!("[filter={}] ", clip_chars(f, 40)));
+                }
                 let lines: Vec<&str> = output
                     .lines()
                     .map(str::trim)
                     .filter(|l| !l.is_empty())
                     .take(2)
                     .collect();
-                let excerpt = clip_chars(&lines.join(" | "), 160);
-                tests.push(format!("{preset}{excerpt}"));
+                let mut excerpt = clip_chars(&lines.join(" | "), 140);
+                // 失败时优先摘取失败测试名与定向复测建议，避免压缩后忘掉失败用例。
+                let mut failed_names: Vec<&str> = Vec::new();
+                let mut in_failures = false;
+                let mut suggested_line: Option<&str> = None;
+                for line in output.lines().map(str::trim) {
+                    if line == "〔失败测试〕" {
+                        in_failures = true;
+                        continue;
+                    }
+                    if line.starts_with("〔建议定向复测〕") {
+                        suggested_line = Some(line);
+                        in_failures = false;
+                        continue;
+                    }
+                    if in_failures {
+                        if let Some(name) = line.strip_prefix("- ") {
+                            if failed_names.len() < 4 {
+                                failed_names.push(name);
+                            }
+                        } else if line.starts_with('〔') {
+                            in_failures = false;
+                        }
+                    }
+                }
+                if !failed_names.is_empty() {
+                    excerpt.push_str(&format!(
+                        " · 失败：{}",
+                        clip_chars(&failed_names.join("、"), 120)
+                    ));
+                }
+                if let Some(s) = suggested_line {
+                    excerpt.push_str(&format!(" · {}", clip_chars(s, 100)));
+                }
+                tests.push(format!("{tag}{excerpt}"));
             }
             "read_file" => {
                 if let Some(path) = args["path"].as_str() {
@@ -425,6 +467,18 @@ pub(super) fn build_turn_digest(
     sections.push(format!(
         "【阶段历史压缩】已折叠 {fold_count} 轮较早对话（共 {total_calls} 次工具调用；如需细节可重新调用只读工具核查）。"
     ));
+    if !active_staged.is_empty() {
+        let list: Vec<&str> = active_staged.iter().take(20).map(String::as_str).collect();
+        let tail = if active_staged.len() > 20 {
+            format!(" 等共 {} 个文件", active_staged.len())
+        } else {
+            String::new()
+        };
+        sections.push(format!(
+            "工作现场账本（当前仍在暂存区）：{}{tail}",
+            list.join("、")
+        ));
+    }
     if !edits.is_empty() {
         let mut lines = vec!["已暂存／尝试的改动：".to_owned()];
         for (path, status) in &edits {

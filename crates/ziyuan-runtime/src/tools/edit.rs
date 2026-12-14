@@ -44,6 +44,7 @@ impl Tool for WriteFile {
             ),
             None => None,
         };
+        let old_lines = before.as_ref().map_or(0, |old| old.lines().count());
         let bytes = content.len();
         staged.insert(
             key.clone(),
@@ -54,8 +55,16 @@ impl Tool for WriteFile {
                 deleted: false,
             },
         );
+        const LARGE_OVERWRITE_LINES: usize = 80;
+        let advice = if old_lines >= LARGE_OVERWRITE_LINES {
+            format!(
+                "（提示：原文件共 {old_lines} 行，局部修改建议优先用 replace_text 以免整篇误覆）"
+            )
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "已暂存 {key}（{bytes} 字节）；诏令完成后呈报皇帝，准奏后才写入项目"
+            "已暂存 {key}（{bytes} 字节）；诏令完成后呈报皇帝，准奏后才写入项目{advice}"
         ))
     }
 }

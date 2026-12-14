@@ -370,3 +370,71 @@ Found 2 errors.
         "存在 error 时不混入 warning 噪音：{eslint_note}"
     );
 }
+
+#[test]
+fn failure_note_with_filters_suggests_validated_filters_only_for_supported_runners() {
+    let cargo_log = "\
+running 2 tests
+test auth::tests::rejects_expired ... FAILED
+
+failures:
+
+---- auth::tests::rejects_expired stdout ----
+thread 'auth::tests::rejects_expired' panicked at src/auth.rs:12:5:
+assertion failed
+
+failures:
+    auth::tests::rejects_expired
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored
+";
+    let note = failure_note_with_filters(cargo_log, "cargo test --workspace").unwrap();
+    assert!(
+        note.contains(
+            "〔建议定向复测〕可传 run_tests(filter=\"...\") 快速复测：auth::tests::rejects_expired"
+        ),
+        "{note}"
+    );
+    // 串联命令不支持 filter：不得给出复测建议。
+    let chained = failure_note_with_filters(cargo_log, "cargo test && echo done").unwrap();
+    assert!(
+        !chained.contains("〔建议定向复测〕"),
+        "不支持 filter 的命令不应附建议：{chained}"
+    );
+
+    // nextest 格式应去掉 crate 前缀，仅建议模块测试路径。
+    let nextest_log = "\
+    FAIL [   0.012s] ziyuan-runtime::lib tools::exec::filter_tests::smoke
+Summary [   0.020s] 1 tests run: 0 passed, 1 failed
+";
+    let nx = failure_note_with_filters(nextest_log, "cargo nextest run").unwrap();
+    assert!(
+        nx.contains("快速复测：tools::exec::filter_tests::smoke"),
+        "{nx}"
+    );
+
+    // pytest 参数化 `[case-1]` 应剥离括号并保留可安全传入的节点名。
+    let pytest_log = "\
+=========================== short test summary info ============================
+FAILED tests/test_auth.py::test_token[case-1] - AssertionError: bad
+";
+    let py = failure_note_with_filters(pytest_log, "pytest -q").unwrap();
+    assert!(
+        py.contains("快速复测：tests/test_auth.py::test_token"),
+        "{py}"
+    );
+
+    // 含非法注入字符或 `-` 开头的畸形失败名必须被白名单拦截，绝不建议。
+    let malicious_log = "\
+failures:
+    --nocapture
+    foo;whoami
+
+test result: FAILED. 0 passed; 2 failed
+";
+    let safe = failure_note_with_filters(malicious_log, "cargo test").unwrap();
+    assert!(
+        !safe.contains("〔建议定向复测〕"),
+        "非法失败名不得出现在建议中：{safe}"
+    );
+}

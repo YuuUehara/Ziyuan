@@ -1449,3 +1449,64 @@ fn readonly_epoch_dedup_skips_identical_rereads_and_invalidates_after_write() {
         "filter:test_auth"
     );
 }
+
+#[test]
+fn turn_digest_preserves_active_staged_ledger_and_test_failure_filters() {
+    let nonce = "n";
+    let fenced = |s: &str| crate::guard::fence(s, nonce);
+    let slice = vec![
+        Message::ToolCall {
+            id: "c1".into(),
+            name: "replace_text".into(),
+            args_json: r#"{"path":"src/auth.rs","old":"a","new":"b"}"#.into(),
+        },
+        Message::ToolOutput {
+            call_id: "c1".into(),
+            output: fenced("已暂存替换 src/auth.rs"),
+        },
+        Message::ToolCall {
+            id: "c2".into(),
+            name: "write_file".into(),
+            args_json: r#"{"path":"src/temp.rs","content":"fn tmp(){}"}"#.into(),
+        },
+        Message::ToolOutput {
+            call_id: "c2".into(),
+            output: fenced("已暂存 src/temp.rs"),
+        },
+        Message::ToolCall {
+            id: "c3".into(),
+            name: "revert_staged".into(),
+            args_json: r#"{"path":"src/temp.rs"}"#.into(),
+        },
+        Message::ToolOutput {
+            call_id: "c3".into(),
+            output: fenced("已撤销暂存 src/temp.rs"),
+        },
+        Message::ToolCall {
+            id: "c4".into(),
+            name: "run_tests".into(),
+            args_json: r#"{"preset":"unit","filter":"auth::login"}"#.into(),
+        },
+        Message::ToolOutput {
+            call_id: "c4".into(),
+            output: fenced(
+                "tool error: 测试 `cargo test auth::login`：未通过（退出码 101）\n输出：\n...\n〔失败测试〕\n- auth::login::rejects_expired\n  assertion failed\n〔建议定向复测〕可传 run_tests(filter=\"...\") 快速复测：auth::login::rejects_expired\n",
+            ),
+        },
+    ];
+    let digest = super::compaction::build_turn_digest(&slice, 4, None, nonce);
+    assert!(
+        digest.contains("工作现场账本（当前仍在暂存区）：src/auth.rs"),
+        "应仅保留未被 revert_staged 撤销的暂存文件：{digest}"
+    );
+    assert!(
+        !digest.contains("工作现场账本（当前仍在暂存区）：src/auth.rs、src/temp.rs"),
+        "已撤销文件不得留在暂存账本中：{digest}"
+    );
+    assert!(
+        digest.contains("[unit] [filter=auth::login]")
+            && digest.contains("auth::login::rejects_expired")
+            && digest.contains("〔建议定向复测〕"),
+        "折叠摘要应保留 filter 与失败测试名：{digest}"
+    );
+}
