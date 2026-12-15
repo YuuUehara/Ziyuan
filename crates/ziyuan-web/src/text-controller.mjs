@@ -1,6 +1,7 @@
 // Hanlin Translation Workbench state & lifecycle controller (翰林院译书工作台状态编排与面板桥接).
 // Shared between `/assets/text-controller.mjs` and `node --test`.
 import { createTextModules } from "./text-modules.mjs";
+import { createTextActionDispatcher } from "./text-actions.mjs";
 
 export function mountTextController({
   doc = globalThis.document,
@@ -27,7 +28,6 @@ export function mountTextController({
   let textBlockId = null;
   let textPicked = null;
   let textError = null;
-  let textBusy = false;
   let textLoaded = false;
   let textOutlineFilter = "";
 
@@ -510,12 +510,6 @@ export function mountTextController({
     const found = all.find((p) => p.id === paragraph);
     return found ? found.text : "";
   }
-  function textMessage(text, error = false) {
-    const out = $("text-action-result");
-    if (!out) return;
-    out.textContent = text;
-    out.classList.toggle("error", error);
-  }
   function textPick(paragraph) {
     textPicked = paragraph;
     const source = $("note-source");
@@ -577,124 +571,23 @@ export function mountTextController({
     updateNoteLink();
   }
 
-  async function textAction(path, body, done) {
-    if (textBusy || !isAuthed() || isViewer()) return false;
-    textBusy = true;
-    textMessage("正在处理…");
-    try {
-      const result = await api(path, body);
-      textMessage(done(result));
-      await loadTextProject();
-      loadTextVersions();
-      return true;
-    } catch (e) {
-      textMessage(`操作失败：${e.message}`, true);
-      return false;
-    } finally {
-      textBusy = false;
-    }
-  }
-
-  async function onTextAction(action) {
-    const b = textBlock;
-    if (!b || !isAuthed() || isViewer()) return;
-    const memRef = getMemoryRef();
-    if (["translate", "revise"].includes(action) && memRef?.hasPending()) {
-      selectWorkspaceTab("materials");
-      $("reference-panel")?.scrollIntoView({ block: "nearest" });
-      textMessage("已有保存的参考确认；请先查询／重试同一次确认，不要重复下诏。", true);
-      return;
-    }
-    if (["translate", "revise"].includes(action) && (memRef?.getSelectionCount() || 0) > 0) {
-      selectWorkspaceTab("materials");
-      if (action !== memRef.getReferenceKind()) {
-        memRef.resetForKindMismatch(action);
-        textMessage("用途已变化，已清除旧选择；请重新选择参考并预览。", true);
-      } else {
-        memRef.triggerPreview();
-      }
-      return;
-    }
-    const base = `/text/${encodeURIComponent(b.project)}/blocks/${encodeURIComponent(b.block)}`;
-    const ids = (r) => (r.tasks || []).map((t) => "#" + t).join("、");
-    switch (action) {
-      case "zhupi-save":
-      case "zhupi-clear": {
-        const select = $("text-zhupi-para");
-        const input = $("text-zhupi-input");
-        if (!select || !input) return;
-        const paragraph = select.value;
-        const text = action === "zhupi-clear" ? "" : input.value;
-        if (action === "zhupi-save" && !text.trim()) {
-          textMessage("朱批为空：要清除请按「清除此段朱批」。", true);
-          return;
-        }
-        const ok = await textAction(
-          `${base}/zhupi`,
-          { paragraph, text },
-          () =>
-            action === "zhupi-clear"
-              ? `已清除${textLocation(paragraph)}的朱批。`
-              : `已记下${textLocation(paragraph)}的朱批。`,
-        );
-        if (ok) {
-          delete textDrafts[textDraftKey(paragraph)];
-          textDraftSave();
-        }
-        break;
-      }
-      case "context-approve":
-        await textAction(
-          `/text/${encodeURIComponent(b.project)}/context/approve`,
-          {},
-          (r) => `上下文已批准为 v${r.version}；此后下诏用此版本。`,
-        );
-        break;
-      case "translate":
-        await textAction(
-          `${base}/issue`,
-          { kind: "translate" },
-          (r) => `已下初译诏令 ${ids(r)}：只入队，须批红后执行。`,
-        );
-        break;
-      case "review":
-        await textAction(
-          `${base}/issue`,
-          { kind: "review" },
-          (r) => `已下审校诏令 ${ids(r)}：只入队，须批红后执行。`,
-        );
-        break;
-      case "revise":
-        await textAction(
-          `${base}/issue`,
-          { kind: "revise" },
-          (r) => `已下修订诏令 ${ids(r)}：只入队，须批红后执行。`,
-        );
-        break;
-      case "finalize":
-        await textAction(
-          `${base}/finalize`,
-          {},
-          (r) => `已御览定稿（译稿 ${String(r.translation_hash).slice(0, 12)}…）。`,
-        );
-        break;
-      case "reopen": {
-        const reason = promptAction("退回重修的理由（单行；此后须下修订诏令）");
-        if (reason === null) return;
-        if (!reason.trim()) {
-          textMessage("退回须写明理由。", true);
-          return;
-        }
-        await textAction(
-          `${base}/reopen`,
-          { reason: reason.trim() },
-          () => "已退回重修：此后须下修订诏令。",
-        );
-        break;
-      }
-      default:
-    }
-  }
+  const { onTextAction } = createTextActionDispatcher({
+    $,
+    api,
+    isAuthed,
+    isViewer,
+    getBlock: () => textBlock,
+    getMemoryRef,
+    formatLocation: (id) => textLocation(id),
+    selectWorkspaceTab,
+    promptAction,
+    loadTextProject,
+    loadTextVersions,
+    onZhupiSaved: (paragraph) => {
+      delete textDrafts[textDraftKey(paragraph)];
+      textDraftSave();
+    },
+  });
 
   function bindDomEvents() {
     if ($("text-model-drawer")) $("text-model-drawer").open = !humanEditorEnabled();

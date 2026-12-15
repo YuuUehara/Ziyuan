@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 1.58.1 — 2026-12-16
+
+- **全仓生产与测试模块收尾整理（纯内部工程模块化重构，零新增事件与玉玺代码，零对外行为与契约变动）**：
+  - **TUI 与 Web 生产文件边界清零**：将 [input/modals.rs](crates/ziyuan-tui/src/input/modals.rs)（1,061 → 375 行）拆出 [input/modals/submit.rs](crates/ziyuan-tui/src/input/modals/submit.rs)（701 行），将 [human.rs](crates/ziyuan-tui/src/human.rs)（990 → 501 行）拆出 [human/tools.rs](crates/ziyuan-tui/src/human/tools.rs)（505 行）；从 Web [text-controller.mjs](crates/ziyuan-web/src/text-controller.mjs)（818 → 711 行）抽离 [text-actions.mjs](crates/ziyuan-web/src/text-actions.mjs)（134 行）并配齐 [text-actions.test.mjs](crates/ziyuan-web/src/text-actions.test.mjs)（`node --test` 增至 **214** 条）。拆分后全工作区 12 个 crate **无任何 ≥ 1,000 行生产 `.rs` 文件**，Web **全部生产 `.mjs` 均 ≤ 775 行**。
+  - **六份剩余 1,500+ 行测试大文件按主题无损拆分**（全部测试名称、覆盖面与集成测试目标名保持不变，全仓 **无任何 ≥ 1,500 行测试 `.rs` 文件**）：
+    - `ziyuan-tui/src/tests.rs`（1,884 行）→ 共享夹具＋`tests/{court_flow,edicts_and_ops,human_and_modals}.rs`；
+    - `ziyuan-runtime/src/agent_loop/tests.rs`（1,512 行）→ 共享夹具＋`tests/{core_loop,parallel_and_cancel,compaction_and_dedup}.rs`；
+    - `ziyuan-app/tests/human_drafts.rs`（2,277 行）→ `tests/human_drafts/{main,drafts_and_locks,submissions,markup_and_targets,approval}.rs`（保留子进程 `--exact draft_process_worker` 路径）；
+    - `ziyuan-cli/tests/text_project.rs`（2,018 行）→ `tests/text_project/{main,import_and_basics,workflow_and_export,refs_human_and_qa}.rs`；
+    - `ziyuan-cli/tests/recovery_commands.rs`（1,921 行）→ `tests/recovery_commands/{main,v1_recovery,v2_recovery,interrupted_and_real}.rs`；
+    - `ziyuan-sandbox-windows/tests/startup.rs`（1,662 行）→ `tests/startup/{main,w1_w2_isolation,w3_pipes_and_door}.rs`（保持 `#![cfg(windows)]`）。
+- 登记修订版 `1.58.1`（序号 98，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.58.1 验收记录](docs/acceptance/1.58.1.md)。
+
 ## 1.58.0 — 2026-12-14
 
 - **翰林院整书审校报告导出、TUI 版本对比与跨章待查对齐及 Web 译稿交互增强（零新增事件与玉玺代码）**：

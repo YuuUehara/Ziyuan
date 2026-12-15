@@ -160,6 +160,7 @@ async fn asset(axum::extract::Path(name): axum::extract::Path<String>) -> axum::
         "text-import-export.mjs" => include_str!("text-import-export.mjs"),
         "text-render.mjs" => include_str!("text-render.mjs"),
         "text-bridges.mjs" => include_str!("text-bridges.mjs"),
+        "text-actions.mjs" => include_str!("text-actions.mjs"),
         "text-controller.mjs" => include_str!("text-controller.mjs"),
         "text-modules.mjs" => include_str!("text-modules.mjs"),
         "batch-enqueue.mjs" => include_str!("batch-enqueue.mjs"),

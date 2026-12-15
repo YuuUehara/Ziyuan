@@ -489,7 +489,10 @@ fn text_frontend_contract() {
     assert!(!crate::INDEX_HTML.contains("先用 ziyuan text init"));
     assert!(!crate::INDEX_HTML.contains("ziyuan text new"));
     assert!(!crate::INDEX_HTML.contains("的的"));
-    // 写操作都经 textAction/api(路径, 体) 走 POST；没有以查询串改状态的路子。
+    // 写操作都经 text-actions.mjs 的 runAction/api(路径, 体) 走 POST；没有以查询串改状态的路子。
+    let text_actions_mod = include_str!("../text-actions.mjs");
+    assert!(!text_actions_mod.contains("innerHTML"));
+    assert!(text_ctrl_mod.contains("createTextActionDispatcher"));
     for write in [
         "`${base}/zhupi`",
         "`${base}/finalize`",
@@ -497,8 +500,8 @@ fn text_frontend_contract() {
         "`${base}/issue`",
     ] {
         assert!(
-            text_ctrl_mod.contains(write),
-            "missing in text-controller.mjs: {write}"
+            text_actions_mod.contains(write),
+            "missing in text-actions.mjs: {write}"
         );
     }
     // 译书独立成页，不再埋在实录与驿站中。
