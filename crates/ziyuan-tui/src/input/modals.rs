@@ -145,6 +145,75 @@ impl App {
                 }
                 return;
             }
+            Some(Modal::ReviewReportExport { .. }) => {
+                let Some(Modal::ReviewReportExport {
+                    project,
+                    title,
+                    summary_lines,
+                    mut mode,
+                    mut path,
+                }) = self.modal.take()
+                else {
+                    return;
+                };
+                match key.code {
+                    KeyCode::Esc => {}
+                    KeyCode::Tab => {
+                        mode = mode.next();
+                        let target_ext = mode.extension();
+                        if let Some(stem) = path
+                            .strip_suffix(".md")
+                            .or_else(|| path.strip_suffix(".csv"))
+                        {
+                            path = format!("{stem}.{target_ext}");
+                        }
+                        self.modal = Some(Modal::ReviewReportExport {
+                            project,
+                            title,
+                            summary_lines,
+                            mode,
+                            path,
+                        });
+                    }
+                    KeyCode::Backspace => {
+                        path.pop();
+                        self.modal = Some(Modal::ReviewReportExport {
+                            project,
+                            title,
+                            summary_lines,
+                            mode,
+                            path,
+                        });
+                    }
+                    KeyCode::Char(c)
+                        if !key
+                            .modifiers
+                            .contains(ratatui::crossterm::event::KeyModifiers::CONTROL) =>
+                    {
+                        path.push(c);
+                        self.modal = Some(Modal::ReviewReportExport {
+                            project,
+                            title,
+                            summary_lines,
+                            mode,
+                            path,
+                        });
+                    }
+                    KeyCode::Enter => {
+                        self.export_human_review_report(&project, mode, &path);
+                    }
+                    _ => {
+                        self.modal = Some(Modal::ReviewReportExport {
+                            project,
+                            title,
+                            summary_lines,
+                            mode,
+                            path,
+                        });
+                    }
+                }
+                return;
+            }
             Some(Modal::Help { ref mut scroll }) => {
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('?' | 'q') => self.modal = None,
@@ -365,7 +434,8 @@ impl App {
             | Modal::BatchEnqueue { .. }
             | Modal::Help { .. }
             | Modal::BlockVersions { .. }
-            | Modal::CrossIssues { .. } => {}
+            | Modal::CrossIssues { .. }
+            | Modal::ReviewReportExport { .. } => {}
         }
         if key.code == KeyCode::Enter && matches!(self.modal, Some(Modal::Input { .. })) {
             self.submit_input();

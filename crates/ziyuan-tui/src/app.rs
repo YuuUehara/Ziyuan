@@ -134,6 +134,46 @@ pub(crate) enum Modal {
         issues: Vec<ziyuan_app::translation::IssueView>,
         selected: usize,
     },
+    /// 整书审校报告导出弹窗（`4 人工译稿` 按 `E` 打开）：`Tab` 切格式、`Enter` 安全写出、`Esc` 取消。
+    ReviewReportExport {
+        project: String,
+        title: String,
+        summary_lines: Vec<String>,
+        mode: ReviewExportMode,
+        path: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewExportMode {
+    Markdown,
+    Csv,
+    CsvBom,
+}
+
+impl ReviewExportMode {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Markdown => Self::Csv,
+            Self::Csv => Self::CsvBom,
+            Self::CsvBom => Self::Markdown,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Markdown => "Markdown (.md)",
+            Self::Csv => "CSV (.csv)",
+            Self::CsvBom => "CSV + Excel UTF-8 BOM (.csv)",
+        }
+    }
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Csv | Self::CsvBom => "csv",
+        }
+    }
 }
 
 #[derive(Clone)]

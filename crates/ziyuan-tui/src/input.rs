@@ -719,6 +719,7 @@ impl App {
             KeyCode::Char('b') => self.open_human_batch_preview(),
             KeyCode::Char('v') => self.open_human_versions(),
             KeyCode::Char('i') => self.open_human_issues(),
+            KeyCode::Char('E') => self.open_human_review_report(),
             KeyCode::Char('r') => self.reload_human(),
             _ => {}
         }

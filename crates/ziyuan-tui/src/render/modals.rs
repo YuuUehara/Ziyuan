@@ -581,6 +581,10 @@ impl App {
                     ("Q", "整书确定性 QA 问题跳转列表（Enter 直跳对应块段）"),
                     ("v / i", "块级版本快照差异对比 / 跨章待查查看、登记与解决"),
                     (
+                        "E",
+                        "导出整书审校汇总报告（Tab 切 MD / CSV / CSV+BOM，安全写出工作区）",
+                    ),
+                    (
                         "b",
                         "受控批量推演预览与指纹确认入队（Tab 切类型、-/+ 调上限）",
                     ),
@@ -756,6 +760,53 @@ impl App {
                             "跨章待查 · {project}（共 {} 条）",
                             issues.len()
                         )));
+                frame.render_widget(paragraph, popup);
+            }
+            Modal::ReviewReportExport {
+                project,
+                title,
+                summary_lines,
+                mode,
+                path,
+            } => {
+                let mut lines: Vec<Line<'static>> = Vec::new();
+                lines.push(Line::from(vec![
+                    Span::styled("项目：", Style::new().fg(GOLD).bold()),
+                    Span::raw(format!("{title}（{project}）")),
+                ]));
+                for line in summary_lines {
+                    lines.push(Line::from(line.clone()));
+                }
+                lines.push(Line::default());
+                lines.push(Line::from(vec![
+                    Span::styled("导出格式：", Style::new().fg(GOLD).bold()),
+                    Span::styled(mode.label(), Style::new().fg(Color::Green).bold()),
+                    Span::raw("  （按 Tab 在 MD / CSV / CSV+BOM 间切换）").dim(),
+                ]));
+                lines.push(Line::from(vec![
+                    Span::styled("输出路径：", Style::new().fg(GOLD).bold()),
+                    Span::raw(format!("{path}▍")),
+                ]));
+                lines.push(Line::default());
+                lines.push(
+                    Line::from(
+                        "仅导出至工作区内新相对路径（拒写 .ziyuan/.git/.jj/translations/.env* 与已存在文件）",
+                    )
+                    .dim(),
+                );
+                lines.push(
+                    Line::from(
+                        "Tab 切换格式 · Enter 确认写出 · Esc 取消（不改译稿，不代表语义正确）",
+                    )
+                    .dim(),
+                );
+                let width = 86u16.min(area.width);
+                let height = (lines.len() as u16 + 4).clamp(11, 18).min(area.height);
+                let popup = centered(area, width, height);
+                frame.render_widget(Clear, popup);
+                let paragraph = Paragraph::new(lines)
+                    .wrap(Wrap { trim: false })
+                    .block(modal_block("导出整书审校报告".to_owned()));
                 frame.render_widget(paragraph, popup);
             }
         }

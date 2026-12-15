@@ -470,6 +470,163 @@ impl App {
             Err(error) => self.error(format!("更新跨章待查失败：{error}")),
         }
     }
+
+    /// `4 人工译稿` 整书审校报告导出弹窗（按 `E` 打开）：先汇总只读统计，再按确认路径写出 MD / CSV。
+    pub(crate) fn open_human_review_report(&mut self) {
+        let Some(project) = self.current_human_project() else {
+            self.error("尚无文本项目");
+            return;
+        };
+        let translations = Translations::new(&self.config.root);
+        let statuses = self
+            .session
+            .translation_status(&self.config.root, &project)
+            .ok();
+        match translations.project_review_report(&project, statuses.as_deref()) {
+            Ok(report) => {
+                let s = &report.qa.summary;
+                let summary_lines = vec![
+                    format!(
+                        "进度：总块 {} · 已译 {} · 未译 {} · 已定稿 {}",
+                        s.total_blocks,
+                        s.translated_blocks,
+                        s.untranslated_blocks,
+                        s.finalized_blocks
+                    ),
+                    format!(
+                        "质检：无问题块 {} · 有问题块 {} · 确定性 QA {} 条（已忽略 {} 条）",
+                        s.clean_blocks, s.blocks_with_issues, s.total_issues, s.ignored_issues
+                    ),
+                    format!(
+                        "补充：跨章待查 {} 条 · 字数比例异常段 {} 条",
+                        report.cross_chapter_issues.len(),
+                        report.length_anomalies.len()
+                    ),
+                ];
+                let short_id: String = project.chars().take(8).collect();
+                self.modal = Some(crate::app::Modal::ReviewReportExport {
+                    project,
+                    title: report.title,
+                    summary_lines,
+                    mode: crate::app::ReviewExportMode::Markdown,
+                    path: format!("review-report-{short_id}.md"),
+                });
+            }
+            Err(error) => self.error(format!("生成审校报告预览失败：{error}")),
+        }
+    }
+
+    /// 将整书审校报告（MD / CSV / CSV+BOM）安全写出到工作区内指定相对路径，拒绝控制目录、越界与覆盖。
+    pub(crate) fn export_human_review_report(
+        &mut self,
+        project: &str,
+        mode: crate::app::ReviewExportMode,
+        raw_path: &str,
+    ) {
+        use std::io::Write;
+        use std::path::{Component, Path};
+
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            self.error("导出路径不能为空");
+            return;
+        }
+        let rel = Path::new(trimmed);
+        if rel.is_absolute() {
+            self.error("导出路径须为工作区内的相对路径");
+            return;
+        }
+        let mut clean_components = 0usize;
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(part) => {
+                    let s = part.to_string_lossy();
+                    let lower = s.to_ascii_lowercase();
+                    if lower == ".ziyuan"
+                        || lower == ".git"
+                        || lower == ".jj"
+                        || lower == "translations"
+                        || lower.starts_with(".env")
+                    {
+                        self.error(format!("拒绝写入控制或敏感目录：{s}"));
+                        return;
+                    }
+                    clean_components += 1;
+                }
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    self.error("导出路径不得越出当前工作区");
+                    return;
+                }
+            }
+        }
+        if clean_components == 0 {
+            self.error("请填写有效的导出文件名");
+            return;
+        }
+        let target = self.config.root.join(rel);
+        let mut cur = self.config.root.clone();
+        for comp in rel.components() {
+            if let Component::Normal(part) = comp {
+                cur.push(part);
+                if let Ok(meta) = std::fs::symlink_metadata(&cur)
+                    && meta.file_type().is_symlink()
+                {
+                    self.error("拒绝经符号链接或重解析点写出审校报告");
+                    return;
+                }
+            }
+        }
+        if target.exists() {
+            self.error(format!(
+                "目标文件已存在（{trimmed}），请换用新文件名避免覆盖"
+            ));
+            return;
+        }
+
+        let translations = Translations::new(&self.config.root);
+        let statuses = self
+            .session
+            .translation_status(&self.config.root, project)
+            .ok();
+        let rendered = match mode {
+            crate::app::ReviewExportMode::Markdown => {
+                translations.render_review_report_markdown(project, statuses.as_deref())
+            }
+            crate::app::ReviewExportMode::Csv => {
+                translations.render_review_report_csv(project, statuses.as_deref(), false)
+            }
+            crate::app::ReviewExportMode::CsvBom => {
+                translations.render_review_report_csv(project, statuses.as_deref(), true)
+            }
+        };
+        let content = match rendered {
+            Ok(text) => text,
+            Err(error) => {
+                self.error(format!("生成审校报告失败：{error}"));
+                return;
+            }
+        };
+        if let Some(parent) = target.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            self.error(format!("创建导出目录失败：{error}"));
+            return;
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .and_then(|mut file| file.write_all(content.as_bytes()))
+        {
+            Ok(()) => self.info(format!(
+                "已导出整书审校报告（{}）：{trimmed}（{} 字节）",
+                mode.label(),
+                content.len()
+            )),
+            Err(error) => self.error(format!("写出审校报告失败：{error}")),
+        }
+    }
 }
 
 fn clip_line(text: &str, max_chars: usize) -> String {

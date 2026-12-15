@@ -481,3 +481,90 @@ fn human_tab_version_diff_and_cross_chapter_issues_modals() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn human_tab_review_report_export_modal_validates_paths_and_writes_md_and_csv() {
+    use ziyuan_app::text_project::{NewProject, Provenance, TextProjects};
+    use ziyuan_app::translation::output_rel;
+
+    let (mut app, _rx, root) = temp_app("human-review-export");
+    let tp = TextProjects::new(&root);
+    let proj = tp
+        .create(NewProject {
+            title: "审校导出终端测".into(),
+            source_language: "ja".into(),
+            target_language: "zh-CN".into(),
+            provenance: Provenance {
+                source: "local".into(),
+                rights: "owned".into(),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let ch1 = root.join("ch1.txt");
+    std::fs::write(
+        &ch1,
+        "これは非常に長い日本語の文章であり、訳文が極端に短いと異常比率として検出される。\n\n第二段原文含数字 42。\n",
+    )
+    .unwrap();
+    let proj = tp.import(&proj.id, &[ch1]).unwrap();
+    let block = &proj.chapters[0].blocks[0];
+    let mut zh = block.clone();
+    zh.paragraphs[0].text = "=极短".into();
+    zh.paragraphs[1].text = "第二段漏了数字。".into();
+    let out_path = root.join(output_rel(&proj.id, &block.block_id));
+    std::fs::create_dir_all(out_path.parent().unwrap()).unwrap();
+    std::fs::write(&out_path, zh.serialized().unwrap()).unwrap();
+
+    press(&mut app, "4");
+    assert!(matches!(app.tab, Tab::Human));
+
+    // 按 E 打开审校报告导出弹窗，核对统计预览与默认 .md 路径。
+    press(&mut app, "E");
+    assert!(matches!(app.modal, Some(Modal::ReviewReportExport { .. })));
+    let scr = screen_at(&app, 120, 30);
+    assert!(scr.contains("导出整书审校报告"), "{scr}");
+    assert!(scr.contains("Markdown (.md)"), "{scr}");
+    assert!(scr.contains("字数比例异常段 1 条"), "{scr}");
+
+    // 直接 Enter 导出默认 Markdown 文件。
+    let expected_md_rel = format!("review-report-{}.md", &proj.id[..8]);
+    press(&mut app, "\n");
+    assert!(app.modal.is_none());
+    let md_path = root.join(&expected_md_rel);
+    assert!(md_path.exists(), "应写出 Markdown 审校报告");
+    let md = std::fs::read_to_string(&md_path).unwrap();
+    assert!(md.contains("# 整书审校报告：审校导出终端测"), "{md}");
+    assert!(md.contains("number_mismatch"), "{md}");
+
+    // 再次按 E，按两次 Tab 切到 CSV + Excel UTF-8 BOM 并导出，核验 BOM 与公式中和。
+    press(&mut app, "E");
+    press(&mut app, "\t\t");
+    let csv_scr = screen_at(&app, 120, 30);
+    assert!(
+        csv_scr.contains("CSV + Excel UTF-8 BOM (.csv)"),
+        "{csv_scr}"
+    );
+    assert!(
+        csv_scr.contains(&format!("review-report-{}.csv", &proj.id[..8])),
+        "{csv_scr}"
+    );
+    press(&mut app, "\n");
+    let csv_path = root.join(format!("review-report-{}.csv", &proj.id[..8]));
+    assert!(csv_path.exists(), "应写出 CSV 审校报告");
+    let raw_csv = std::fs::read(&csv_path).unwrap();
+    assert!(raw_csv.starts_with(&[0xEF, 0xBB, 0xBF]), "应带 UTF-8 BOM");
+    let csv = String::from_utf8(raw_csv[3..].to_vec()).unwrap();
+    assert!(csv.contains("'=极短"), "CSV 必须中和前导 '='：{csv}");
+
+    // 拒绝写入控制目录 .ziyuan、路径穿越 .. 以及已存在文件覆盖。
+    app.export_human_review_report(&proj.id, ReviewExportMode::Markdown, ".ziyuan/bad.md");
+    assert!(!root.join(".ziyuan/bad.md").exists());
+    assert!(app.status.as_ref().unwrap().1);
+    app.export_human_review_report(&proj.id, ReviewExportMode::Markdown, "../escape.md");
+    assert!(app.status.as_ref().unwrap().1);
+    app.export_human_review_report(&proj.id, ReviewExportMode::Markdown, &expected_md_rel);
+    assert!(app.status.as_ref().unwrap().1);
+
+    let _ = std::fs::remove_dir_all(root);
+}

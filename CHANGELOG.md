@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.59.0 — 2026-12-16
+
+- **TUI「4 人工译稿」整书审校报告导出快捷键（`E`）与全套早期 Web 文档配图宋韵五境刷新（零新增事件与玉玺代码）**：
+  - **TUI 整书审校报告导出弹窗（[app.rs](crates/ziyuan-tui/src/app.rs) + [tools.rs](crates/ziyuan-tui/src/human/tools.rs) + [modals.rs](crates/ziyuan-tui/src/render/modals.rs)）**：在「4 人工译稿」页签按 `E` 呼出 `Modal::ReviewReportExport`，实时预览全书进度、确定性 QA（含白名单已忽略数）、跨章待查与字数比例异常段汇总；按 `Tab` 在 `Markdown (.md)`、`CSV (.csv)` 与 `CSV + Excel UTF-8 BOM (.csv)` 三模式间切换并自动联动扩展名，按 `Enter` 安全写出至工作区内指定新相对路径（与 CLI / Web 共享同一 `review_report` 生成与 CSV 公式中和引擎，严格拒绝绝对路径、`..`、`.ziyuan`/`.git`/`.jj`/`translations`/`.env*`、符号链接／重解析点与静默覆盖已有文件）；同步更新底栏与 `?` 全快捷键速查并补齐单测 `human_tab_review_report_export_modal_validates_paths_and_writes_md_and_csv`，至此整书审校报告导出实现 CLI / Web / TUI 三端完全对齐。
+  - **十张早期 Web 文档附图按现行「宋韵五境 · 汝窑天青」实机重拍刷新（`docs/images/`）**：基于本机实跑 `v1.59.0` 服务与虚构示例数据重拍并替换 10 张仍停留在早期三主题外观的 Web 附图——`web-hanlin-model.png`、`web-hanlin-materials.png`、`web-hanlin-delivery.png`（完整呈现整书质检总览、MD/CSV 审校报告导出按钮、受控批量推演与大纲快筛）、`web-dag.png`（含运行中追加子诏令与改依赖）、`web-dag-schedule.png`、`web-officials.png`、`web-kaocheng.png`、`web-duzhi.png`（含 CSV/JSON 导出入口）、`web-follow.png`（呈现 `syosetu / Kakuyomu / RSS`）与 `web-history.png`，统一全文档视觉画风。
+- 登记次版本 `1.59.0`（序号 99，零新增事件类型与玉玺代码，不提高旧事件簿读取门槛）；同步更新 [使用指南](docs/guide.md)、[翰林院译书指南](docs/novel-translation.md)、[路线图](docs/roadmap.md)、[稳定性约定](docs/stability.md)、[文档目录](docs/README.md) 与 [发布指南](docs/releasing.md)；验收见 [1.59.0 验收记录](docs/acceptance/1.59.0.md)。
+
 ## 1.58.1 — 2026-12-16
 
 - **全仓生产与测试模块收尾整理（纯内部工程模块化重构，零新增事件与玉玺代码，零对外行为与契约变动）**：
